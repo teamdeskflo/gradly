@@ -14,7 +14,7 @@
     <link rel="apple-touch-icon" href="/assets/aistudio/Gradly___Icon_only_bfa95dfa.png" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@500;600&family=Outfit:wght@600;700&display=swap" rel="stylesheet" />
+    <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@500;600&family=Noto+Sans+Bengali:wght@400;600;700&family=Noto+Sans:ital,wght@0,400;0,600;0,700;1,400&family=Noto+Serif+Bengali:wght@400;600;700&family=Noto+Serif:ital,wght@0,400;0,600;0,700;1,400&family=Outfit:wght@600;700&display=swap" rel="stylesheet" />
 
     <script>
       (function () {
@@ -88,7 +88,7 @@
       }
 
       #gradly-loader.is-opening .gl-backdrop {
-        animation: glBackdropSweep 760ms cubic-bezier(0.7, 0, 0.25, 1) 120ms forwards;
+        animation: glBackdropSweep 640ms cubic-bezier(0.7, 0, 0.25, 1) 180ms forwards;
       }
 
       .gl-lockup {
@@ -102,7 +102,7 @@
       }
 
       #gradly-loader.is-opening .gl-lockup {
-        animation: glLockupExit 380ms cubic-bezier(0.4, 0, 1, 1) forwards;
+        animation: glLockupWipe 340ms cubic-bezier(0.55, 0, 0.25, 1) 170ms forwards;
       }
 
       .gl-mark-wrap {
@@ -123,7 +123,7 @@
         border: 2px solid rgba(255, 106, 0, 0.6);
         opacity: 0;
         transform: scale(0.7);
-        animation: glRingPulse 660ms cubic-bezier(0.16, 1, 0.3, 1) 820ms both;
+        animation: glRingPulse 600ms cubic-bezier(0.16, 1, 0.3, 1) 800ms both;
         pointer-events: none;
       }
 
@@ -132,7 +132,7 @@
         height: 44px;
         overflow: visible;
         transform-origin: center center;
-        animation: glSnapPulse 520ms cubic-bezier(0.22, 1, 0.36, 1) 820ms both;
+        animation: glSnapPulse 480ms cubic-bezier(0.22, 1, 0.36, 1) 800ms both;
       }
 
       .gl-piece {
@@ -143,19 +143,19 @@
       }
 
       .gl-piece-top {
-        animation: glFlyTop 760ms cubic-bezier(0.18, 1.12, 0.32, 1) 90ms both;
+        animation: glFlyTop 740ms cubic-bezier(0.18, 1.12, 0.32, 1) 80ms both;
       }
 
       .gl-piece-bottom {
-        animation: glFlyBottom 760ms cubic-bezier(0.18, 1.12, 0.32, 1) 140ms both;
+        animation: glFlyBottom 740ms cubic-bezier(0.18, 1.12, 0.32, 1) 130ms both;
       }
 
       .gl-piece-left {
-        animation: glFlyLeft 780ms cubic-bezier(0.18, 1.12, 0.32, 1) 50ms both;
+        animation: glFlyLeft 760ms cubic-bezier(0.18, 1.12, 0.32, 1) 40ms both;
       }
 
       .gl-piece-right {
-        animation: glFlyRight 780ms cubic-bezier(0.18, 1.12, 0.32, 1) 110ms both;
+        animation: glFlyRight 760ms cubic-bezier(0.18, 1.12, 0.32, 1) 100ms both;
       }
 
       .gl-word-clip {
@@ -164,7 +164,7 @@
         margin-left: 0;
         display: flex;
         align-items: center;
-        animation: glRevealSlot 540ms cubic-bezier(0.22, 1, 0.36, 1) 1060ms forwards;
+        animation: glRevealSlot 480ms cubic-bezier(0.22, 1, 0.36, 1) 1000ms forwards;
       }
 
       .gl-word {
@@ -177,7 +177,7 @@
         color: #292723;
         opacity: 0;
         transform: translate3d(-18px, 0, 0);
-        animation: glSlideWord 540ms cubic-bezier(0.22, 1, 0.36, 1) 1120ms forwards;
+        animation: glSlideWord 480ms cubic-bezier(0.22, 1, 0.36, 1) 1040ms forwards;
         user-select: none;
       }
 
@@ -243,11 +243,11 @@
       }
 
       #gradly-loader.is-opening .gl-storm-wave-main {
-        animation: glStormWave 820ms cubic-bezier(0.65, 0, 0.22, 1) 40ms forwards;
+        animation: glStormWave 780ms cubic-bezier(0.65, 0, 0.22, 1) 30ms forwards;
       }
 
       #gradly-loader.is-opening .gl-storm-wave-glow {
-        animation: glStormWave 860ms cubic-bezier(0.65, 0, 0.22, 1) 0ms forwards;
+        animation: glStormWave 840ms cubic-bezier(0.65, 0, 0.22, 1) 0ms forwards;
       }
 
       .gl-streak {
@@ -364,14 +364,14 @@
         }
       }
 
-      @keyframes glLockupExit {
+      @keyframes glLockupWipe {
         0% {
           opacity: 1;
-          transform: translate3d(0, 0, 0) scale(1);
+          transform: translate3d(0, 0, 0) skewX(0deg) scale(1);
         }
         100% {
           opacity: 0;
-          transform: translate3d(32px, -8px, 0) scale(0.92);
+          transform: translate3d(96px, 0, 0) skewX(-12deg) scale(0.92);
         }
       }
 
@@ -515,9 +515,9 @@
         }
 
         var reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-        // ~1.6s assemble + wordmark slide-in + 2.0s crisp rest = 3.6s before the storm exit
-        var minMs = reduced ? 450 : 3600;
-        var exitDuration = reduced ? 240 : 920;
+        // ~1.5s assemble + wordmark slide-in + 1.5s crisp rest = 3.0s before storm wipe
+        var minMs = reduced ? 350 : 3000;
+        var exitDuration = reduced ? 220 : 880;
 
         window.__gradlyTryFinishLoader = function () {
           if (s.closed || !s.animReady || !s.appReady) return;

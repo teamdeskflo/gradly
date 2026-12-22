@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Archive, ArchiveRestore, Check, Download, LogOut, Plus, ShieldCheck } from 'lucide-react';
+import { Archive, ArchiveRestore, Check, Download, Eye, EyeOff, Link2, LogOut, Plus, ShieldCheck } from 'lucide-react';
 import {
   type Chapter,
   type NavSectionId,
@@ -10,8 +10,10 @@ import {
   WEEKDAYS,
   type Workspace,
 } from '../types/kmax';
-import { getFirebaseProjectInfo } from '../lib/firebase';
+import type { PreferredAiProvider, UserAiSettings } from '../types/notesStudio';
+import { formatAuthError, getFirebaseProjectInfo } from '../lib/firebase';
 import { buildWorkspaceBackupJson } from '../lib/firestoreService';
+import { AiProviderSettingsCard } from './AiProviderSettingsCard';
 import { Breadcrumbs } from './Breadcrumbs';
 
 interface SettingsViewProps {
@@ -19,6 +21,7 @@ interface SettingsViewProps {
   workspaces?: Workspace[];
   userEmail: string;
   userDisplayName: string;
+  linkedProviderIds?: string[];
   theme: ThemePreference;
   subjects: Subject[];
   sections: Section[];
@@ -42,9 +45,25 @@ interface SettingsViewProps {
   onToggleArchiveWorkspace?: (workspaceId: string, archived: boolean) => Promise<void>;
   onUpdateProfileName: (name: string) => Promise<void>;
   onChangeTheme: (theme: ThemePreference) => Promise<void>;
+  onLinkGoogle?: () => Promise<void>;
+  onLinkPassword?: (newPassword: string) => Promise<void>;
   onSignOut: () => Promise<void>;
   onNavigate: (section: NavSectionId) => void;
   onBack?: () => void;
+  aiSettings?: UserAiSettings | null;
+  onUpdateAiSettings?: (
+    updates: Partial<{
+      preferredProvider: PreferredAiProvider;
+      geminiModel: string;
+      geminiLiteModel: string;
+      openaiModel: string;
+      paidCallConsentGranted: boolean;
+      dailyRequestLimit: number;
+      lastTestedProvider: string;
+      lastTestedAt: string;
+      lastTestOk: boolean;
+    }>
+  ) => Promise<void>;
 }
 
 export function SettingsView({
@@ -52,6 +71,7 @@ export function SettingsView({
   workspaces = [],
   userEmail,
   userDisplayName,
+  linkedProviderIds = [],
   theme,
   subjects,
   sections,
@@ -63,9 +83,13 @@ export function SettingsView({
   onToggleArchiveWorkspace,
   onUpdateProfileName,
   onChangeTheme,
+  onLinkGoogle,
+  onLinkPassword,
   onSignOut,
   onNavigate,
   onBack,
+  aiSettings,
+  onUpdateAiSettings,
 }: SettingsViewProps) {
   const [name, setName] = useState(workspace.name);
   const [studentName, setStudentName] = useState(workspace.studentName ?? userDisplayName);
@@ -78,6 +102,13 @@ export function SettingsView({
   const [dailyStudyHours, setDailyStudyHours] = useState(String(workspace.dailyStudyHours ?? 0));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [linkingBusy, setLinkingBusy] = useState<'google' | 'password' | null>(null);
+  const [linkError, setLinkError] = useState<string | null>(null);
+  const [linkSuccess, setLinkSuccess] = useState<string | null>(null);
+  const [addPassOpen, setAddPassOpen] = useState(false);
+  const [newLinkPass, setNewLinkPass] = useState('');
+  const [confirmLinkPass, setConfirmLinkPass] = useState('');
+  const [showLinkPass, setShowLinkPass] = useState(false);
 
   useEffect(() => {
     setName(workspace.name);
@@ -473,6 +504,13 @@ export function SettingsView({
         </div>
       </section>
 
+      {aiSettings && onUpdateAiSettings && (
+        <AiProviderSettingsCard
+          aiSettings={aiSettings}
+          onUpdateAiSettings={onUpdateAiSettings}
+        />
+      )}
+
       {/* Data Backup & Privacy */}
       <section className="bg-[#FCF9F4] dark:bg-[#191815] border border-[#DDD4C3] dark:border-[#2F2C27] rounded-2xl p-6 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -509,24 +547,201 @@ export function SettingsView({
         </div>
       </section>
 
-      {/* Account */}
-      <section className="bg-[#FCF9F4] dark:bg-[#191815] border border-[#DDD4C3] dark:border-[#2F2C27] rounded-2xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="min-w-0">
-          <h2 className="font-display text-[20px] font-semibold leading-[1.3] tracking-[-0.015em] text-[#292723] dark:text-[#F5F0E6]">
-            Account
-          </h2>
-          <p className="text-[13px] text-[#665F54] dark:text-[#A9A193] mt-0.5 truncate">
-            Signed in with Google as <span className="font-medium text-[#292723] dark:text-[#F5F0E6]">{userEmail}</span>
-          </p>
+      {/* Account & Linked Sign-In Methods */}
+      <section className="bg-[#FCF9F4] dark:bg-[#191815] border border-[#DDD4C3] dark:border-[#2F2C27] rounded-2xl p-6 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="min-w-0">
+            <h2 className="font-display text-[20px] font-semibold leading-[1.3] tracking-[-0.015em] text-[#292723] dark:text-[#F5F0E6]">
+              Account
+            </h2>
+            <p className="text-[13px] text-[#665F54] dark:text-[#A9A193] mt-0.5 truncate">
+              Signed in as <span className="font-medium text-[#292723] dark:text-[#F5F0E6]">{userEmail}</span>
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onSignOut}
+            className="inline-flex items-center justify-center gap-2 px-4 py-2 text-[13px] font-medium text-[#FF6A00] border border-[#FF6A00] hover:bg-[#FF6A00] hover:text-[#292723] rounded-lg whitespace-nowrap shrink-0"
+          >
+            <LogOut className="w-4 h-4" />
+            Sign out
+          </button>
         </div>
-        <button
-          type="button"
-          onClick={onSignOut}
-          className="inline-flex items-center justify-center gap-2 px-4 py-2 text-[13px] font-medium text-[#FF6A00] border border-[#FF6A00] hover:bg-[#FF6A00] hover:text-[#292723] rounded-lg whitespace-nowrap shrink-0"
-        >
-          <LogOut className="w-4 h-4" />
-          Sign out
-        </button>
+
+        <div className="pt-4 border-t border-[#DDD4C3]/70 dark:border-[#2F2C27] space-y-3">
+          <div className="flex items-center gap-2 text-[13px] font-semibold text-[#292723] dark:text-[#F5F0E6]">
+            <Link2 className="w-4 h-4 text-[#FF6A00]" />
+            <span>Connected Sign-In Methods</span>
+          </div>
+          <p className="text-[13px] text-[#665F54] dark:text-[#A9A193]">
+            Google and Email/Password stay linked to this single Gradly account so you never lose data or create duplicates.
+          </p>
+
+          {linkError && (
+            <div
+              role="alert"
+              className="px-3.5 py-2.5 text-[13px] text-[#991B1B] dark:text-[#FCA5A5] bg-[#FEF2F2] dark:bg-[#2A1515] border border-[#FECACA] dark:border-[#7F1D1D] rounded-lg"
+            >
+              {linkError}
+            </div>
+          )}
+          {linkSuccess && (
+            <div
+              role="status"
+              className="px-3.5 py-2.5 text-[13px] text-[#166534] dark:text-[#86EFAC] bg-[#F0FDF4] dark:bg-[#112418] border border-[#BBF7D0] dark:border-[#166534] rounded-lg"
+            >
+              {linkSuccess}
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            {linkedProviderIds.includes('google.com') ? (
+              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[13px] font-medium bg-[#EAE2D3] dark:bg-[#24221E] text-[#292723] dark:text-[#F5F0E6] rounded-lg">
+                <Check className="w-3.5 h-3.5 text-[#FF6A00]" />
+                Google connected
+              </span>
+            ) : (
+              onLinkGoogle && (
+                <button
+                  type="button"
+                  disabled={linkingBusy !== null}
+                  onClick={async () => {
+                    setLinkError(null);
+                    setLinkSuccess(null);
+                    setLinkingBusy('google');
+                    try {
+                      await onLinkGoogle();
+                      setLinkSuccess('Google sign-in is now linked to your account.');
+                    } catch (err) {
+                      setLinkError(formatAuthError(err, 'Could not link Google sign-in.'));
+                    } finally {
+                      setLinkingBusy(null);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-[13px] font-medium text-[#292723] dark:text-[#F5F0E6] bg-[#EAE2D3] dark:bg-[#24221E] hover:bg-[#DDD4C3] dark:hover:bg-[#2F2C27] rounded-lg disabled:opacity-60"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  {linkingBusy === 'google' ? 'Linking Google…' : 'Link Google Sign-In'}
+                </button>
+              )
+            )}
+
+            {linkedProviderIds.includes('password') ? (
+              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[13px] font-medium bg-[#EAE2D3] dark:bg-[#24221E] text-[#292723] dark:text-[#F5F0E6] rounded-lg">
+                <Check className="w-3.5 h-3.5 text-[#FF6A00]" />
+                Email & Password connected
+              </span>
+            ) : (
+              onLinkPassword && (
+                <button
+                  type="button"
+                  disabled={linkingBusy !== null}
+                  onClick={() => {
+                    setLinkError(null);
+                    setLinkSuccess(null);
+                    setAddPassOpen((v) => !v);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-[13px] font-medium text-[#292723] dark:text-[#F5F0E6] bg-[#EAE2D3] dark:bg-[#24221E] hover:bg-[#DDD4C3] dark:hover:bg-[#2F2C27] rounded-lg disabled:opacity-60"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  Add Password Sign-In
+                </button>
+              )
+            )}
+          </div>
+
+          {addPassOpen && !linkedProviderIds.includes('password') && onLinkPassword && (
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setLinkError(null);
+                setLinkSuccess(null);
+                if (newLinkPass.length < 6) {
+                  setLinkError('Password must be at least 6 characters.');
+                  return;
+                }
+                if (newLinkPass !== confirmLinkPass) {
+                  setLinkError('Passwords do not match.');
+                  return;
+                }
+                setLinkingBusy('password');
+                try {
+                  await onLinkPassword(newLinkPass);
+                  setLinkSuccess('Password sign-in added to your account.');
+                  setAddPassOpen(false);
+                  setNewLinkPass('');
+                  setConfirmLinkPass('');
+                } catch (err) {
+                  setLinkError(formatAuthError(err, 'Could not add password sign-in.'));
+                } finally {
+                  setLinkingBusy(null);
+                }
+              }}
+              className="mt-2 p-4 bg-[#F5F0E6] dark:bg-[#10100E] border border-[#DDD4C3] dark:border-[#2F2C27] rounded-xl space-y-3"
+            >
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label
+                    htmlFor="settings-link-password"
+                    className="block text-[12px] font-medium text-[#665F54] dark:text-[#A9A193] mb-1"
+                  >
+                    New password
+                  </label>
+                  <div className="relative">
+                    <input
+                      id="settings-link-password"
+                      type={showLinkPass ? 'text' : 'password'}
+                      value={newLinkPass}
+                      onChange={(e) => setNewLinkPass(e.target.value)}
+                      placeholder="At least 6 characters"
+                      className="w-full px-3 py-2 pr-9 text-[14px] bg-[#FCF9F4] dark:bg-[#191815] border border-[#DDD4C3] dark:border-[#2F2C27] rounded-lg"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowLinkPass((v) => !v)}
+                      aria-label={showLinkPass ? 'Hide password' : 'Show password'}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#665F54] dark:text-[#A9A193]"
+                    >
+                      {showLinkPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
+                </div>
+                <div>
+                  <label
+                    htmlFor="settings-link-confirm"
+                    className="block text-[12px] font-medium text-[#665F54] dark:text-[#A9A193] mb-1"
+                  >
+                    Confirm password
+                  </label>
+                  <input
+                    id="settings-link-confirm"
+                    type={showLinkPass ? 'text' : 'password'}
+                    value={confirmLinkPass}
+                    onChange={(e) => setConfirmLinkPass(e.target.value)}
+                    placeholder="Re-enter password"
+                    className="w-full px-3 py-2 text-[14px] bg-[#FCF9F4] dark:bg-[#191815] border border-[#DDD4C3] dark:border-[#2F2C27] rounded-lg"
+                  />
+                </div>
+              </div>
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setAddPassOpen(false)}
+                  className="px-3 py-1.5 text-[13px] font-medium text-[#665F54] dark:text-[#A9A193] hover:text-[#292723] dark:hover:text-[#F5F0E6]"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={linkingBusy !== null}
+                  className="px-4 py-1.5 text-[13px] font-semibold text-[#292723] bg-[#FF6A00] hover:bg-[#e55f00] rounded-lg disabled:opacity-60"
+                >
+                  {linkingBusy === 'password' ? 'Linking…' : 'Save Password'}
+                </button>
+              </div>
+            </form>
+          )}
+        </div>
       </section>
     </div>
   );

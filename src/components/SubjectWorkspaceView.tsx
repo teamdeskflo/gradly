@@ -3,6 +3,7 @@ import {
   BookOpen,
   FileText,
   FolderOpen,
+  PenTool,
   Play,
   Plus,
 } from 'lucide-react';
@@ -13,6 +14,7 @@ import {
   type ResourceType,
   type Subject,
 } from '../types/kmax';
+import type { StudioNoteRecord } from '../types/notesStudio';
 import {
   calculateChapterProgress,
   calculateResourceStats,
@@ -31,6 +33,7 @@ interface SubjectWorkspaceViewProps {
   chapters: Chapter[];
   folders: ResourceFolder[];
   resources: ResourceRecord[];
+  studioNotes?: StudioNoteRecord[];
   activeTab: SubjectWorkspaceTab;
   onChangeTab: (tab: SubjectWorkspaceTab) => void;
   onNavigateRoute: (page: AppPageId, query?: RouteQuery) => void;
@@ -94,6 +97,7 @@ export function SubjectWorkspaceView({
   chapters,
   folders,
   resources,
+  studioNotes = [],
   activeTab,
   onChangeTab,
   onNavigateRoute,
@@ -144,6 +148,14 @@ export function SubjectWorkspaceView({
     [resources, subject.id]
   );
 
+  const subjectStudioNotes = useMemo(
+    () =>
+      studioNotes
+        .filter((n) => n.subjectId === subject.id && !n.archived)
+        .sort((a, b) => (b.lastOpenedAt ?? '').localeCompare(a.lastOpenedAt ?? '')),
+    [studioNotes, subject.id]
+  );
+
   return (
     <div className="space-y-6">
       <Breadcrumbs
@@ -173,6 +185,14 @@ export function SubjectWorkspaceView({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => onNavigateRoute('notesStudio', { subject: subject.id })}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-[14px] font-medium bg-[#FCF9F4] dark:bg-[#191815] border border-[#DDD4C3] dark:border-[#2F2C27] hover:border-[#FF6A00] rounded-xl"
+          >
+            <PenTool className="w-4 h-4 text-[#FF6A00]" />
+            Notes Studio ({subjectStudioNotes.length})
+          </button>
           <button
             type="button"
             onClick={() => onOpenAddResource({ subjectId: subject.id })}
@@ -427,27 +447,77 @@ export function SubjectWorkspaceView({
         </div>
       )}
 
-      {/* Tab 3: Notes (filtered to note document types for this subject) */}
+      {/* Tab 3: Notes (Notes Studio drafts + filtered note document types for this subject) */}
       {activeTab === 'notes' && (
-        <ResourcesLibraryPanel
-          subjects={subjects}
-          chapters={chapters}
-          folders={folders}
-          resources={resources}
-          scopedSubjectId={subject.id}
-          notesOnlyMode
-          onOpenAdd={onOpenAddResource}
-          onOpenResource={onOpenResource}
-          onUpdateResource={onUpdateResource}
-          onDuplicateResource={onDuplicateResource}
-          onDeleteResource={onDeleteResource}
-          onBulkUpdateResources={onBulkUpdateResources}
-          onBulkDeleteResources={onBulkDeleteResources}
-          onCreateFolder={onCreateFolder}
-          onRenameFolder={onRenameFolder}
-          onDeleteFolder={onDeleteFolder}
-          onOpenChapter={onOpenChapter}
-        />
+        <div className="space-y-5">
+          <section className="bg-[#FCF9F4] dark:bg-[#191815] border border-[#DDD4C3] dark:border-[#2F2C27] rounded-2xl p-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="font-display text-[17px] font-bold">
+                  Notes Studio Documents ({subjectStudioNotes.length})
+                </h2>
+                <p className="text-[13px] text-[#665F54] dark:text-[#A9A193]">
+                  A4-formatted study notes, revision sheets, and AI-assisted drafts for {subject.name}.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigateRoute('notesStudio', { subject: subject.id })}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-[13px] font-semibold bg-[#FF6A00] text-[#292723] rounded-lg whitespace-nowrap"
+              >
+                <PenTool className="w-3.5 h-3.5" />
+                Open Notes Studio
+              </button>
+            </div>
+            {subjectStudioNotes.length === 0 ? (
+              <p className="text-[13px] text-[#665F54] dark:text-[#A9A193]">
+                No Notes Studio drafts for {subject.name} yet.
+              </p>
+            ) : (
+              <ul className="divide-y divide-[#DDD4C3]/70 dark:divide-[#2F2C27]">
+                {subjectStudioNotes.map((sn) => (
+                  <li key={sn.id}>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onNavigateRoute('notesStudio', { subject: subject.id, noteId: sn.id })
+                      }
+                      className="w-full py-2.5 flex items-center justify-between gap-3 text-left hover:text-[#FF6A00]"
+                    >
+                      <span className="font-medium truncate flex items-center gap-2">
+                        <PenTool className="w-3.5 h-3.5 text-[#FF6A00] shrink-0" />
+                        {sn.title}
+                      </span>
+                      <span className="text-[12px] text-[#665F54] dark:text-[#A9A193] tabular-nums shrink-0">
+                        {sn.status === 'final' ? 'Final' : 'Draft'} · v{sn.version}
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+
+          <ResourcesLibraryPanel
+            subjects={subjects}
+            chapters={chapters}
+            folders={folders}
+            resources={resources}
+            scopedSubjectId={subject.id}
+            notesOnlyMode
+            onOpenAdd={onOpenAddResource}
+            onOpenResource={onOpenResource}
+            onUpdateResource={onUpdateResource}
+            onDuplicateResource={onDuplicateResource}
+            onDeleteResource={onDeleteResource}
+            onBulkUpdateResources={onBulkUpdateResources}
+            onBulkDeleteResources={onBulkDeleteResources}
+            onCreateFolder={onCreateFolder}
+            onRenameFolder={onRenameFolder}
+            onDeleteFolder={onDeleteFolder}
+            onOpenChapter={onOpenChapter}
+          />
+        </div>
       )}
 
       {/* Tab 4: Resources (all resource types for this subject) */}

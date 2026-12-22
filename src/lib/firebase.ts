@@ -149,3 +149,121 @@ export function getFirebaseProjectInfo() {
     authDomain: firebaseConfig.authDomain,
   };
 }
+
+export interface PasswordStrengthResult {
+  score: 0 | 1 | 2 | 3 | 4;
+  label: 'Too short' | 'Weak' | 'Fair' | 'Good' | 'Strong';
+  hint: string;
+  checks: {
+    minLen: boolean;
+    upperLower: boolean;
+    number: boolean;
+    symbol: boolean;
+  };
+}
+
+export function getPasswordStrength(password: string): PasswordStrengthResult {
+  const minLen = password.length >= 8;
+  const upperLower = /[a-z]/.test(password) && /[A-Z]/.test(password);
+  const number = /\d/.test(password);
+  const symbol = /[^a-zA-Z0-9]/.test(password);
+
+  if (password.length < 6) {
+    return {
+      score: 0,
+      label: 'Too short',
+      hint: 'Use at least 6 characters (8+ with mixed case, digits, and symbols recommended).',
+      checks: { minLen, upperLower, number, symbol },
+    };
+  }
+
+  let raw = 1;
+  if (minLen) raw += 1;
+  if (upperLower) raw += 1;
+  if (number) raw += 0.5;
+  if (symbol) raw += 0.5;
+  const score = Math.min(4, Math.max(1, Math.round(raw))) as 1 | 2 | 3 | 4;
+
+  const labels: Record<1 | 2 | 3 | 4, PasswordStrengthResult['label']> = {
+    1: 'Weak',
+    2: 'Fair',
+    3: 'Good',
+    4: 'Strong',
+  };
+
+  const missing: string[] = [];
+  if (!minLen) missing.push('8+ characters');
+  if (!upperLower) missing.push('upper & lowercase');
+  if (!number) missing.push('a number');
+  if (!symbol) missing.push('a symbol');
+
+  const hint =
+    missing.length === 0
+      ? 'Strong password — meets all recommended strength checks.'
+      : `Add ${missing.join(', ')} to strengthen your password.`;
+
+  return {
+    score,
+    label: labels[score],
+    hint,
+    checks: { minLen, upperLower, number, symbol },
+  };
+}
+
+export function extractFirebaseErrorCode(error: unknown): string {
+  if (error && typeof error === 'object' && 'code' in error && typeof (error as { code?: unknown }).code === 'string') {
+    return (error as { code: string }).code;
+  }
+  const msg = error instanceof Error ? error.message : typeof error === 'string' ? error : '';
+  const m = msg.match(/\((auth\/[a-z0-9-]+)\)/i);
+  return m ? m[1].toLowerCase() : '';
+}
+
+export function formatAuthError(
+  error: unknown,
+  fallback = 'Authentication could not be completed. Please try again.'
+): string {
+  const code = extractFirebaseErrorCode(error);
+  const rawMsg = error instanceof Error ? error.message : typeof error === 'string' ? error : '';
+
+  switch (code) {
+    case 'auth/invalid-credential':
+    case 'auth/wrong-password':
+    case 'auth/user-not-found':
+      return 'Incorrect email or password. Double-check your details, or use Continue with Google if you registered via Google.';
+    case 'auth/email-already-in-use':
+      return 'An account with this email already exists. Sign in with your password or continue with Google so your data stays in one account.';
+    case 'auth/weak-password':
+      return 'This password is too weak. Use at least 6 characters (8+ with uppercase, numbers, and symbols is recommended).';
+    case 'auth/invalid-email':
+      return 'Please enter a valid email address.';
+    case 'auth/popup-closed-by-user':
+    case 'auth/cancelled-popup-request':
+      return 'Google sign-in popup was closed before finishing. Click Continue with Google whenever you are ready.';
+    case 'auth/popup-blocked':
+      return 'Your browser blocked the Google sign-in popup. Allow popups for this site and try again.';
+    case 'auth/network-request-failed':
+      return 'Network failure while contacting Gradly authentication. Check your connection and try again.';
+    case 'auth/too-many-requests':
+      return 'Too many attempts in a short time. Please wait a minute before trying again.';
+    case 'auth/account-exists-with-different-credential':
+      return 'An account with this email already exists under another sign-in method. Sign in with your existing method first so Gradly can link them safely.';
+    case 'auth/credential-already-in-use':
+      return 'That sign-in credential is already linked to another Gradly account.';
+    case 'auth/provider-already-linked':
+      return 'That sign-in method is already connected to your account.';
+    case 'auth/requires-recent-login':
+      return 'Please sign in again before changing or linking sign-in methods.';
+    case 'auth/operation-not-allowed':
+      return 'Email/password sign-in is not yet enabled in Firebase Authentication (Console > Sign-in method). Enable Email/Password or use Continue with Google.';
+    case 'auth/user-disabled':
+      return 'This account has been disabled. Contact support if this is unexpected.';
+    default: {
+      if (rawMsg.toLowerCase().includes('network')) {
+        return 'Network failure while contacting Gradly authentication. Check your connection and try again.';
+      }
+      return getUserFriendlyErrorMessage(error, fallback);
+    }
+  }
+}
+

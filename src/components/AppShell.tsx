@@ -68,6 +68,8 @@ interface AppShellProps {
   onOpenSearch: () => void;
   onOpenQuickAdd: () => void;
   breadcrumbLabel?: string;
+  studioJobState?: 'idle' | 'running' | 'ready';
+  onOpenReadyNotesDraft?: () => void;
   children: React.ReactNode;
 }
 
@@ -88,6 +90,8 @@ export function AppShell({
   onOpenSearch,
   onOpenQuickAdd,
   breadcrumbLabel,
+  studioJobState = 'idle',
+  onOpenReadyNotesDraft,
   children,
 }: AppShellProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -273,15 +277,34 @@ export function AppShell({
                 {items.map((item) => {
                   const Icon = NAV_ICONS[item.id];
                   const isActive = item.id === activeSection;
+                  const isNotesStudio = item.id === 'notesStudio';
+                  const showRunningDot = isNotesStudio && studioJobState === 'running';
+                  const showReadyBadge = isNotesStudio && studioJobState === 'ready';
                   return (
                     <button
                       key={item.id}
                       type="button"
-                      onClick={() => handleNavClick(item.id)}
+                      onClick={() => {
+                        if (showReadyBadge && onOpenReadyNotesDraft) {
+                          onOpenReadyNotesDraft();
+                          setMobileOpen(false);
+                          setWsMenuOpen(false);
+                        } else {
+                          handleNavClick(item.id);
+                        }
+                      }}
                       aria-current={isActive ? 'page' : undefined}
-                      aria-label={collapsed ? item.label : undefined}
-                      title={collapsed ? `${item.label}${!item.built ? ` (Stage ${item.stage})` : ''}` : undefined}
-                      className={`w-full flex items-center rounded-xl transition-colors ${
+                      aria-label={
+                        collapsed
+                          ? `${item.label}${showRunningDot ? ' (generating notes)' : showReadyBadge ? ' (Notes ready)' : ''}`
+                          : undefined
+                      }
+                      title={
+                        collapsed
+                          ? `${item.label}${showRunningDot ? ' · Generating notes…' : showReadyBadge ? ' · Notes ready' : !item.built ? ` (Stage ${item.stage})` : ''}`
+                          : undefined
+                      }
+                      className={`relative w-full flex items-center rounded-xl transition-colors ${
                         collapsed
                           ? 'justify-center p-2.5'
                           : 'justify-between gap-2 px-3 py-2 text-[15px] text-left'
@@ -299,7 +322,44 @@ export function AppShell({
                           <span className="truncate whitespace-nowrap">{item.label}</span>
                         )}
                       </span>
-                      {!collapsed && !item.built && (
+                      {showRunningDot && (
+                        <span
+                          className={`relative flex h-2.5 w-2.5 shrink-0 ${
+                            collapsed ? 'absolute top-1.5 right-1.5' : ''
+                          }`}
+                          title="AI notes generation running"
+                          aria-label="Generating notes"
+                        >
+                          <span
+                            className={`animate-ping absolute inline-flex h-full w-full rounded-full opacity-75 ${
+                              isActive ? 'bg-[#292723]' : 'bg-[#FF6A00]'
+                            }`}
+                          />
+                          <span
+                            className={`relative inline-flex rounded-full h-2.5 w-2.5 ${
+                              isActive ? 'bg-[#292723]' : 'bg-[#FF6A00]'
+                            }`}
+                          />
+                        </span>
+                      )}
+                      {showReadyBadge && !collapsed && (
+                        <span
+                          className={`text-[11px] font-semibold px-1.5 py-0.5 rounded-md shrink-0 whitespace-nowrap ${
+                            isActive
+                              ? 'bg-[#292723] text-[#F5F0E6]'
+                              : 'bg-[#0F766E] text-[#FCF9F4]'
+                          }`}
+                        >
+                          Notes ready
+                        </span>
+                      )}
+                      {showReadyBadge && collapsed && (
+                        <span
+                          className="absolute top-1.5 right-1.5 w-2.5 h-2.5 rounded-full bg-[#0F766E]"
+                          aria-label="Notes ready"
+                        />
+                      )}
+                      {!collapsed && !item.built && !showRunningDot && !showReadyBadge && (
                         <span
                           className={`text-[13px] tabular-nums shrink-0 ${
                             isActive
@@ -395,9 +455,24 @@ export function AppShell({
               type="button"
               onClick={() => setMobileOpen(true)}
               aria-label="Open navigation menu"
-              className="lg:hidden p-2 -ml-2 text-[#292723] dark:text-[#F5F0E6] hover:bg-[#EAE2D3] dark:hover:bg-[#191815] rounded-xl shrink-0"
+              className="relative lg:hidden p-2 -ml-2 text-[#292723] dark:text-[#F5F0E6] hover:bg-[#EAE2D3] dark:hover:bg-[#191815] rounded-xl shrink-0"
             >
               <Menu className="w-5 h-5" />
+              {studioJobState === 'running' && (
+                <span
+                  className="absolute top-1.5 right-1.5 flex h-2.5 w-2.5"
+                  aria-label="Notes Studio generating"
+                >
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#FF6A00] opacity-75" />
+                  <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-[#FF6A00]" />
+                </span>
+              )}
+              {studioJobState === 'ready' && (
+                <span
+                  className="absolute top-1.5 right-1.5 w-2.5 h-2.5 rounded-full bg-[#0F766E]"
+                  aria-label="Notes ready"
+                />
+              )}
             </button>
             <div className="flex items-center gap-2.5 text-[15px] min-w-0">
               <GradlyLogo variant="symbol" heightClass="h-5" />
@@ -411,6 +486,31 @@ export function AppShell({
                 {breadcrumbLabel ?? activeItem.label}
               </span>
             </div>
+            {studioJobState === 'running' && (
+              <button
+                type="button"
+                onClick={() => handleNavClick('notesStudio')}
+                className="lg:hidden inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-[#FF6A00]/15 text-[12px] font-semibold text-[#FF6A00] shrink-0 whitespace-nowrap"
+              >
+                <span className="relative flex h-2 w-2">
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#FF6A00] opacity-75" />
+                  <span className="relative inline-flex rounded-full h-2 w-2 bg-[#FF6A00]" />
+                </span>
+                Notes Studio
+              </button>
+            )}
+            {studioJobState === 'ready' && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (onOpenReadyNotesDraft) onOpenReadyNotesDraft();
+                  else handleNavClick('notesStudio');
+                }}
+                className="lg:hidden inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#0F766E] text-[#FCF9F4] text-[12px] font-semibold shrink-0 whitespace-nowrap"
+              >
+                Notes ready
+              </button>
+            )}
           </div>
 
           <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">

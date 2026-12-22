@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Check, Pencil, Play, Plus, Search, Trash2 } from 'lucide-react';
+import { Check, Pencil, PenTool, Play, Plus, Search, Trash2 } from 'lucide-react';
 import {
   type Chapter,
   type ChapterPriority,
@@ -322,6 +322,19 @@ export function NotesTrackerView({
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() =>
+              onNavigateRoute('notesStudio', {
+                subject: currentSubject?.id,
+                chapter: initialChapterId !== 'all' ? initialChapterId : undefined,
+              })
+            }
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-[14px] font-medium text-[#292723] dark:text-[#F5F0E6] bg-[#FCF9F4] dark:bg-[#191815] border border-[#DDD4C3] dark:border-[#2F2C27] hover:border-[#FF6A00] rounded-xl transition-colors whitespace-nowrap"
+          >
+            <PenTool className="w-4 h-4 text-[#FF6A00]" />
+            Notes Studio
+          </button>
           {activeTab === 'library' ? (
             <button
               type="button"

@@ -195,3 +195,54 @@ time {
   animation: gradlyBurstRing 480ms cubic-bezier(0.16, 1, 0.3, 1) 1 both;
 }
 
+/* Subtle Auth Showcase Logo Animation */
+@keyframes gradlyAuthFloatTop {
+  0%, 100% { transform: translate3d(0, 0, 0); }
+  50% { transform: translate3d(0, -18px, 0); }
+}
+
+@keyframes gradlyAuthFloatBottom {
+  0%, 100% { transform: translate3d(0, 0, 0); }
+  50% { transform: translate3d(0, 18px, 0); }
+}
+
+@keyframes gradlyAuthFloatLeft {
+  0%, 100% { transform: translate3d(0, 0, 0); }
+  50% { transform: translate3d(-18px, 0, 0); }
+}
+
+@keyframes gradlyAuthFloatRight {
+  0%, 100% { transform: translate3d(0, 0, 0); }
+  50% { transform: translate3d(18px, 0, 0); }
+}
+
+@keyframes gradlyAuthRingPulse {
+  0%, 100% { opacity: 0.28; transform: scale(0.96); }
+  50% { opacity: 0.55; transform: scale(1.06); }
+}
+
+.gradly-auth-piece-top {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: gradlyAuthFloatTop 5.4s ease-in-out infinite;
+}
+.gradly-auth-piece-bottom {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: gradlyAuthFloatBottom 5.4s ease-in-out infinite;
+}
+.gradly-auth-piece-left {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: gradlyAuthFloatLeft 5.4s ease-in-out 0.2s infinite;
+}
+.gradly-auth-piece-right {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: gradlyAuthFloatRight 5.4s ease-in-out 0.2s infinite;
+}
+.gradly-auth-halo {
+  animation: gradlyAuthRingPulse 5.4s ease-in-out infinite;
+}
+
+

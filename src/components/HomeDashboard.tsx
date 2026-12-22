@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { ArrowRight, ArrowUpRight, BookOpen, Play, Plus } from 'lucide-react';
+import { ArrowRight, ArrowUpRight, BookOpen, PenTool, Play, Plus } from 'lucide-react';
 import {
   type ActivityEvent,
   type Chapter,
@@ -7,6 +7,7 @@ import {
   type Subject,
   type Workspace,
 } from '../types/kmax';
+import type { StudioNoteRecord } from '../types/notesStudio';
 import {
   calculateChapterProgress,
   calculateResourceStats,
@@ -23,6 +24,7 @@ interface HomeDashboardProps {
   subjects: Subject[];
   chapters: Chapter[];
   resources?: ResourceRecord[];
+  studioNotes?: StudioNoteRecord[];
   activities: ActivityEvent[];
   onOpenPanel: (panel: MetricPanelId) => void;
   onNavigateRoute: (page: AppPageId, query?: RouteQuery) => void;
@@ -37,6 +39,7 @@ export function HomeDashboard({
   subjects,
   chapters,
   resources = [],
+  studioNotes = [],
   activities,
   onOpenPanel,
   onNavigateRoute,
@@ -807,10 +810,89 @@ export function HomeDashboard({
         </div>
       </section>
 
+      {/* Live Notes Studio Summary & Recent Production */}
+      <section
+        aria-label="Notes Studio summary"
+        className="bg-[#FCF9F4] dark:bg-[#191815] border border-[#DDD4C3] dark:border-[#2F2C27] rounded-2xl p-6 space-y-4"
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <h2 className="font-display text-[20px] font-semibold leading-[1.3] tracking-[-0.015em] text-[#292723] dark:text-[#F5F0E6] flex items-center gap-2">
+              <PenTool className="w-5 h-5 text-[#FF6A00]" />
+              Notes Studio Production
+            </h2>
+            <p className="text-[13px] text-[#665F54] dark:text-[#A9A193] mt-0.5 tabular-nums">
+              {studioNotes.filter((n) => !n.archived).length} studio note{studioNotes.filter((n) => !n.archived).length === 1 ? '' : 's'} ·{' '}
+              {studioNotes.filter((n) => !n.archived && n.status === 'draft').length} drafts ·{' '}
+              {studioNotes.filter((n) => !n.archived && n.status === 'final').length} finalized
+            </p>
+          </div>
+          <div className="flex items-center gap-3 shrink-0">
+            <button
+              type="button"
+              onClick={() => onNavigateRoute('notesStudio', { mode: 'ai' })}
+              className="text-[13px] font-semibold text-[#665F54] dark:text-[#A9A193] hover:text-[#FF6A00] whitespace-nowrap"
+            >
+              AI Generate
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigateRoute('notesStudio')}
+              className="inline-flex items-center gap-1 text-[13px] font-semibold text-[#FF6A00] hover:underline whitespace-nowrap"
+            >
+              Open Notes Studio <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+
+        {studioNotes.filter((n) => !n.archived).length === 0 ? (
+          <div className="rounded-xl border border-dashed border-[#DDD4C3] dark:border-[#2F2C27] px-4 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <p className="text-[13px] text-[#665F54] dark:text-[#A9A193]">
+              Draft A4 study notes, formulas, Assamese handouts, or AI source summaries in Notes Studio.
+            </p>
+            <button
+              type="button"
+              onClick={() => onNavigateRoute('notesStudio')}
+              className="px-3.5 py-1.5 text-[13px] font-semibold bg-[#FF6A00] text-[#292723] rounded-lg whitespace-nowrap shrink-0"
+            >
+              Create First Note
+            </button>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            {studioNotes
+              .filter((n) => !n.archived)
+              .sort((a, b) => (b.lastOpenedAt ?? '').localeCompare(a.lastOpenedAt ?? ''))
+              .slice(0, 3)
+              .map((sn) => {
+                const subj = subjectMap.get(sn.subjectId);
+                return (
+                  <button
+                    key={sn.id}
+                    type="button"
+                    onClick={() => onNavigateRoute('notesStudio', { noteId: sn.id })}
+                    className="text-left rounded-xl px-4 py-3 bg-[#F5F0E6] dark:bg-[#10100E] border border-[#DDD4C3] dark:border-[#2F2C27] hover:border-[#FF6A00] transition-colors"
+                  >
+                    <div className="flex items-center justify-between gap-2 text-[12px] text-[#665F54] dark:text-[#A9A193] tabular-nums">
+                      <span className="truncate">{subj?.name ?? 'Subject'}</span>
+                      <span className="font-semibold text-[#FF6A00] shrink-0">
+                        {sn.status === 'final' ? 'Final' : 'Draft'} · v{sn.version}
+                      </span>
+                    </div>
+                    <p className="font-display text-[15px] font-bold text-[#292723] dark:text-[#F5F0E6] truncate mt-1">
+                      {sn.title}
+                    </p>
+                  </button>
+                );
+              })}
+          </div>
+        )}
+      </section>
+
       <section className="bg-[#FCF9F4] dark:bg-[#191815] border border-[#DDD4C3] dark:border-[#2F2C27] rounded-2xl px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <p className="text-[13px] text-[#665F54] dark:text-[#A9A193] leading-relaxed">
           <span className="font-semibold text-[#292723] dark:text-[#F5F0E6]">Gradly Active Modules:</span>{' '}
-          Workspaces, Subjects &amp; Subject Workspaces (8 tabs), Syllabus &amp; Chapters with 14-item checklists and CSV import, Notes Library &amp; Resources (folders, tags, links, inline notes, versioning, print &amp; export). Planner, spaced-repetition revision, tests, and analytics arrive in upcoming parts.
+          Workspaces, Subjects &amp; Subject Workspaces (8 tabs), Syllabus &amp; Chapters with 14-item checklists and CSV import, Notes Studio (A4 templates, rich editor, Assamese &amp; math PDF/DOCX export, Gemini &amp; OpenAI), and Notes Library &amp; Resources. Planner, spaced-repetition revision, tests, and analytics arrive in upcoming parts.
         </p>
         <button
           type="button"

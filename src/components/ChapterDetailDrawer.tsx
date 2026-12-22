@@ -8,6 +8,7 @@ import {
   ExternalLink,
   FileText,
   Pencil,
+  PenTool,
   Play,
   Plus,
   RotateCcw,
@@ -29,6 +30,7 @@ import {
   type Subject,
   type Topic,
 } from '../types/kmax';
+import type { StudioNoteRecord } from '../types/notesStudio';
 import {
   calculateChapterProgress,
   deriveAutoStatus,
@@ -102,6 +104,8 @@ interface ChapterDetailDrawerProps {
     }>
   ) => Promise<void>;
   onOpenNotesLibraryForChapter?: (chapter: Chapter) => void;
+  studioNotes?: StudioNoteRecord[];
+  onOpenStudioForChapter?: (chapter: Chapter, noteId?: string) => void;
 }
 
 const GROUPS = ['Learning', 'Practice', 'Assessment', 'Revision'] as const;
@@ -127,6 +131,8 @@ export function ChapterDetailDrawer({
   onOpenAddResource,
   onUpdateResource,
   onOpenNotesLibraryForChapter,
+  studioNotes = [],
+  onOpenStudioForChapter,
 }: ChapterDetailDrawerProps) {
   const [title, setTitle] = useState('');
   const [number, setNumber] = useState('');
@@ -181,6 +187,11 @@ export function ChapterDetailDrawer({
   const linkedResources = useMemo(
     () => (chapter ? getResourcesForChapter(resources, chapter.id) : []),
     [resources, chapter]
+  );
+
+  const chapterStudioNotes = useMemo(
+    () => (chapter ? studioNotes.filter((n) => !n.archived && n.chapterId === chapter.id) : []),
+    [studioNotes, chapter]
   );
 
   useEffect(() => {
@@ -506,18 +517,18 @@ export function ChapterDetailDrawer({
           </section>
 
           {/* Linked Notes Library & Resources */}
-          {(onOpenAddResource || onOpenResource || linkedResources.length > 0) && (
+          {(onOpenAddResource || onOpenResource || onOpenStudioForChapter || linkedResources.length > 0 || chapterStudioNotes.length > 0) && (
             <section className="pt-6 border-t border-[#DDD4C3] dark:border-[#2F2C27] space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h3 className="font-display text-[15px] font-semibold text-[#292723] dark:text-[#F5F0E6]">
-                    Linked Notes &amp; Resources ({linkedResources.length})
+                    Linked Notes &amp; Resources ({linkedResources.length + chapterStudioNotes.length})
                   </h3>
                   <p className="text-[13px] text-[#665F54] dark:text-[#A9A193] mt-0.5">
-                    Files, links, and written notes attached to this chapter.
+                    Notes Studio documents, uploaded files, links, and summaries attached to this chapter.
                   </p>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   {onOpenNotesLibraryForChapter && (
                     <button
                       type="button"
@@ -528,6 +539,19 @@ export function ChapterDetailDrawer({
                       className="text-[13px] font-medium text-[#665F54] dark:text-[#A9A193] hover:text-[#FF6A00] hover:underline whitespace-nowrap"
                     >
                       Open in Library
+                    </button>
+                  )}
+                  {onOpenStudioForChapter && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        requestClose();
+                        onOpenStudioForChapter(chapter);
+                      }}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[13px] font-semibold text-[#292723] dark:text-[#F5F0E6] border border-[#DDD4C3] dark:border-[#2F2C27] hover:border-[#FF6A00] rounded-lg whitespace-nowrap"
+                    >
+                      <PenTool className="w-3.5 h-3.5 text-[#FF6A00]" />
+                      Notes Studio
                     </button>
                   )}
                   {onOpenAddResource && (
@@ -542,6 +566,36 @@ export function ChapterDetailDrawer({
                   )}
                 </div>
               </div>
+
+              {chapterStudioNotes.length > 0 && (
+                <div className="space-y-1.5">
+                  <p className="text-[12px] font-semibold uppercase tracking-wider text-[#665F54] dark:text-[#A9A193]">
+                    Notes Studio Documents ({chapterStudioNotes.length})
+                  </p>
+                  <ul className="divide-y divide-[#DDD4C3]/70 dark:divide-[#2F2C27] border border-[#DDD4C3] dark:border-[#2F2C27] rounded-xl overflow-hidden bg-[#F5F0E6]/40 dark:bg-[#10100E]/40">
+                    {chapterStudioNotes.map((sn) => (
+                      <li key={sn.id}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            requestClose();
+                            onOpenStudioForChapter?.(chapter, sn.id);
+                          }}
+                          className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left hover:bg-[#EAE2D3]/60 dark:hover:bg-[#24221E]/60"
+                        >
+                          <span className="flex items-center gap-2 min-w-0">
+                            <PenTool className="w-3.5 h-3.5 text-[#FF6A00] shrink-0" />
+                            <span className="text-[14px] font-semibold truncate">{sn.title}</span>
+                          </span>
+                          <span className="text-[12px] text-[#665F54] dark:text-[#A9A193] shrink-0 tabular-nums">
+                            {sn.status === 'final' ? 'Final' : 'Draft'} · v{sn.version}
+                          </span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
 
               {linkedResources.length === 0 ? (
                 <div className="rounded-xl border border-dashed border-[#DDD4C3] dark:border-[#2F2C27] px-4 py-5 text-center">

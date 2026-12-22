@@ -4,6 +4,8 @@ export interface ToastMessage {
   id: number;
   kind: 'success' | 'error';
   text: string;
+  actionLabel?: string;
+  onAction?: () => void;
 }
 
 export function Toast({
@@ -33,12 +35,24 @@ export function Toast({
         ) : (
           <CheckCircle2 className="w-4 h-4 text-[#FF6A00] shrink-0" />
         )}
-        <span className="leading-snug font-medium">{toast.text}</span>
+        <span className="leading-snug font-medium flex-1">{toast.text}</span>
+        {toast.actionLabel && toast.onAction && (
+          <button
+            type="button"
+            onClick={() => {
+              toast.onAction?.();
+              onDismiss();
+            }}
+            className="px-2.5 py-1 rounded-lg text-[13px] font-semibold bg-[#FF6A00] text-[#292723] hover:bg-[#e55f00] whitespace-nowrap shrink-0"
+          >
+            {toast.actionLabel}
+          </button>
+        )}
         <button
           type="button"
           onClick={onDismiss}
           aria-label="Dismiss notification"
-          className="ml-auto p-1 opacity-70 hover:opacity-100"
+          className="ml-auto p-1 opacity-70 hover:opacity-100 shrink-0"
         >
           <X className="w-3.5 h-3.5" />
         </button>

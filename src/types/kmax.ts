@@ -449,6 +449,8 @@ export interface ActivityEvent {
     | 'topic'
     | 'resource'
     | 'folder'
+    | 'studio_note'
+    | 'ai_settings'
     | 'settings';
   entityId?: string;
   entityTitle: string;
@@ -467,7 +469,7 @@ export const NAV_ITEMS: NavItemConfig[] = [
   { id: 'home', label: 'Overview', group: 'Core', stage: 1, built: true },
   { id: 'subjects', label: 'Subjects', group: 'Core', stage: 1, built: true },
   { id: 'syllabus', label: 'Syllabus', group: 'Core', stage: 1, built: true },
-  { id: 'notesStudio', label: 'Notes Studio', group: 'Core', stage: 2, built: false },
+  { id: 'notesStudio', label: 'Notes Studio', group: 'Core', stage: 2, built: true },
   { id: 'notes', label: 'Notes Library', group: 'Core', stage: 1, built: true },
   { id: 'tasks', label: 'Tasks', group: 'Planning', stage: 3, built: false },
   { id: 'planner', label: 'Daily Planner', group: 'Planning', stage: 3, built: false },

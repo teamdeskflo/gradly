@@ -5,9 +5,22 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  browserLocalPersistence,
+  browserSessionPersistence,
+  createUserWithEmailAndPassword,
+  EmailAuthProvider,
+  GoogleAuthProvider,
+  linkWithCredential,
+  linkWithPopup,
   onAuthStateChanged,
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  setPersistence,
+  signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
+  updateProfile,
+  type AuthCredential,
   type User,
 } from 'firebase/auth';
 import {
@@ -36,6 +49,8 @@ import type {
 import {
   auth,
   db,
+  extractFirebaseErrorCode,
+  formatAuthError,
   getUserFriendlyErrorMessage,
   googleProvider,
   OperationType,
@@ -81,6 +96,37 @@ import {
   type SubjectInput,
   type WorkspaceSetupInput,
 } from './lib/firestoreService';
+import type {
+  GenerationStepKey,
+  StudioGenerationJob,
+  StudioGenerationStepState,
+  StudioNoteRecord,
+  StudioNoteVersion,
+  StudioSourceItem,
+  UserAiSettings,
+} from './types/notesStudio';
+import {
+  buildInitialJobSteps,
+  createStudioGenerationJob,
+  createStudioNote,
+  deleteStudioNote,
+  getOrInitUserAiSettings,
+  markGenerationJobSeen,
+  restoreStudioNoteVersion,
+  saveStudioNoteToLibrary,
+  saveStudioNoteVersion,
+  touchStudioNoteOpened,
+  updateStudioGenerationJob,
+  updateStudioNote,
+  updateUserAiSettings,
+  type CreateGenerationJobInput,
+} from './lib/notesStudioService';
+import {
+  extractSourceViaServer,
+  extractTopicsStep,
+  readContentStep,
+  writeNotesStreamStep,
+} from './lib/studioApi';
 import {
   bulkDeleteResources,
   bulkUpdateResources,
@@ -115,6 +161,7 @@ import { GlobalSearchModal } from './components/GlobalSearchModal';
 import { GradlyLogo } from './components/GradlyLogo';
 import { HomeDashboard } from './components/HomeDashboard';
 import { MetricDetailDrawer } from './components/MetricDetailDrawer';
+import { NotesStudioView } from './components/NotesStudioView';
 import { NotesTrackerView } from './components/NotesTrackerView';
 import { OverallProgressView } from './components/OverallProgressView';
 import { QuickAddModal } from './components/QuickAddModal';
@@ -197,7 +244,12 @@ function parseFirestoreUserMessage(err: unknown, fallback: string): string {
 function GradlyApp() {
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
+  const [authRevision, setAuthRevision] = useState(0);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [pendingGoogleCred, setPendingGoogleCred] = useState<{
+    credential: AuthCredential;
+    email: string;
+  } | null>(null);
   const [offlineWarning, setOfflineWarning] = useState(false);
 
   const [theme, setTheme] = useState<ThemePreference>(() => {
@@ -221,7 +273,30 @@ function GradlyApp() {
   const [resourceFolders, setResourceFolders] = useState<ResourceFolder[]>([]);
   const [resources, setResources] = useState<ResourceRecord[]>([]);
   const [resourceVersions, setResourceVersions] = useState<ResourceVersion[]>([]);
+  const [studioNotes, setStudioNotes] = useState<StudioNoteRecord[]>([]);
+  const [studioVersions, setStudioVersions] = useState<StudioNoteVersion[]>([]);
+  const [studioGenerationJobs, setStudioGenerationJobs] = useState<StudioGenerationJob[]>([]);
+  const [liveJobStreams, setLiveJobStreams] = useState<Record<string, string>>({});
+  const [aiSettings, setAiSettings] = useState<UserAiSettings | null>(null);
   const [activities, setActivities] = useState<ActivityEvent[]>([]);
+
+  const jobAbortCtrlsRef = useRef<Map<string, AbortController>>(new Map());
+  const activeRunIdsRef = useRef<Set<string>>(new Set());
+  const jobsRef = useRef<StudioGenerationJob[]>([]);
+  const studioNotesRef = useRef<StudioNoteRecord[]>([]);
+  const aiSettingsRef = useRef<UserAiSettings | null>(null);
+
+  useEffect(() => {
+    jobsRef.current = studioGenerationJobs;
+  }, [studioGenerationJobs]);
+
+  useEffect(() => {
+    studioNotesRef.current = studioNotes;
+  }, [studioNotes]);
+
+  useEffect(() => {
+    aiSettingsRef.current = aiSettings;
+  }, [aiSettings]);
 
   // Hash-based URL router with deterministic in-app history stack
   const [route, setRoute] = useState<AppRoute>(() => parseHashRoute(window.location.hash));
@@ -254,13 +329,26 @@ function GradlyApp() {
     routeRef.current = route;
   }, [route]);
 
-  const showToast = useCallback((kind: 'success' | 'error', text: string) => {
-    const id = Date.now();
-    setToast({ id, kind, text });
-    window.setTimeout(() => {
-      setToast((prev) => (prev?.id === id ? null : prev));
-    }, 3500);
-  }, []);
+  const showToast = useCallback(
+    (
+      kind: 'success' | 'error',
+      text: string,
+      options?: { actionLabel?: string; onAction?: () => void; durationMs?: number }
+    ) => {
+      const id = Date.now();
+      setToast({
+        id,
+        kind,
+        text,
+        actionLabel: options?.actionLabel,
+        onAction: options?.onAction,
+      });
+      window.setTimeout(() => {
+        setToast((prev) => (prev?.id === id ? null : prev));
+      }, options?.durationMs ?? (options?.actionLabel ? 10000 : 3500));
+    },
+    []
+  );
 
   const reportListenerError = useCallback(
     (err: unknown, path: string) => {
@@ -396,37 +484,17 @@ function GradlyApp() {
     });
   }, []);
 
-  // Auth listener
-  useEffect(() => {
-    const unsub = onAuthStateChanged(auth, async (nextUser) => {
-      setUser(nextUser);
-      setAuthReady(true);
-      if (!nextUser) {
-        setActiveWorkspaceId('');
-        setWorkspaces([]);
-        setWorkspace(null);
-        setWorkspaceLoaded(false);
-        setNewWorkspaceOpen(false);
-        setSubjects([]);
-        setSections([]);
-        setChapters([]);
-        setTopics([]);
-        setResourceFolders([]);
-        setResources([]);
-        setResourceVersions([]);
-        setActivities([]);
-        setOpenChapterId(null);
-        setOpenResourceId(null);
-        setActivePanel(null);
-        setStudySession(null);
-        return;
-      }
-
+  const bootstrapVerifiedUser = useCallback(
+    async (verifiedUser: User) => {
       setBootstrapping(true);
       try {
-        await ensureUserProfile(nextUser);
-        const settings = await getOrInitUserSettings(nextUser.uid, theme);
-        setUserDisplayName(nextUser.displayName ?? '');
+        await ensureUserProfile(verifiedUser);
+        const [settings, userAi] = await Promise.all([
+          getOrInitUserSettings(verifiedUser.uid, theme),
+          getOrInitUserAiSettings(verifiedUser.uid).catch(() => null),
+        ]);
+        setAiSettings(userAi);
+        setUserDisplayName(verifiedUser.displayName ?? '');
         if (settings.theme) setTheme(settings.theme);
         if (typeof settings.sidebarCollapsed === 'boolean') {
           setSidebarCollapsed(settings.sidebarCollapsed);
@@ -441,12 +509,53 @@ function GradlyApp() {
       } finally {
         setBootstrapping(false);
       }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [showToast]
+  );
+
+  // Auth listener (strictly gates Firestore reads/writes behind verified email)
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, async (nextUser) => {
+      setUser(nextUser);
+      setAuthReady(true);
+      if (!nextUser || !nextUser.emailVerified) {
+        setActiveWorkspaceId('');
+        setWorkspaces([]);
+        setWorkspace(null);
+        setWorkspaceLoaded(false);
+        setNewWorkspaceOpen(false);
+        setSubjects([]);
+        setSections([]);
+        setChapters([]);
+        setTopics([]);
+        setResourceFolders([]);
+        setResources([]);
+        setResourceVersions([]);
+        setStudioNotes([]);
+        setStudioVersions([]);
+        setStudioGenerationJobs([]);
+        setLiveJobStreams({});
+        jobAbortCtrlsRef.current.forEach((ctrl) => ctrl.abort());
+        jobAbortCtrlsRef.current.clear();
+        activeRunIdsRef.current.clear();
+        setAiSettings(null);
+        setActivities([]);
+        setOpenChapterId(null);
+        setOpenResourceId(null);
+        setActivePanel(null);
+        setStudySession(null);
+        return;
+      }
+
+      await bootstrapVerifiedUser(nextUser);
     });
     return unsub;
-  }, []);
+  }, [bootstrapVerifiedUser]);
 
-  // Subscribe to active workspaces owned by user
-  const uid = user?.uid ?? '';
+  // Subscribe to active workspaces owned by verified user
+  const isVerifiedUser = Boolean(user && user.emailVerified);
+  const uid = isVerifiedUser && user ? user.uid : '';
   useEffect(() => {
     if (!authReady || !uid) return;
     const q = query(
@@ -490,6 +599,13 @@ function GradlyApp() {
       setResourceFolders([]);
       setResources([]);
       setResourceVersions([]);
+      setStudioNotes([]);
+      setStudioVersions([]);
+      setStudioGenerationJobs([]);
+      setLiveJobStreams({});
+      jobAbortCtrlsRef.current.forEach((ctrl) => ctrl.abort());
+      jobAbortCtrlsRef.current.clear();
+      activeRunIdsRef.current.clear();
       setActivities([]);
       return;
     }
@@ -599,6 +715,59 @@ function GradlyApp() {
       (err) => reportListenerError(err, 'resourceVersions')
     );
 
+    const unsubStudioNotes = onSnapshot(
+      query(
+        collection(db, 'studioNotes'),
+        where('ownerId', '==', uid),
+        where('workspaceId', '==', wsId),
+        limit(300)
+      ),
+      (snap) => {
+        setStudioNotes(
+          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<StudioNoteRecord, 'id'>) }))
+        );
+      },
+      (err) => reportListenerError(err, 'studioNotes')
+    );
+
+    const unsubStudioVersions = onSnapshot(
+      query(
+        collection(db, 'studioNoteVersions'),
+        where('ownerId', '==', uid),
+        where('workspaceId', '==', wsId),
+        limit(500)
+      ),
+      (snap) => {
+        setStudioVersions(
+          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<StudioNoteVersion, 'id'>) }))
+        );
+      },
+      (err) => reportListenerError(err, 'studioNoteVersions')
+    );
+
+    const unsubGenerationJobs = onSnapshot(
+      query(
+        collection(db, 'studioGenerationJobs'),
+        where('ownerId', '==', uid),
+        where('workspaceId', '==', wsId),
+        limit(30)
+      ),
+      (snap) => {
+        const list = snap.docs
+          .map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<StudioGenerationJob, 'id'>),
+          }))
+          .sort((a, b) => {
+            const ta = a.createdAt?.toMillis ? a.createdAt.toMillis() : Date.now();
+            const tb = b.createdAt?.toMillis ? b.createdAt.toMillis() : Date.now();
+            return tb - ta;
+          });
+        setStudioGenerationJobs(list);
+      },
+      (err) => reportListenerError(err, 'studioGenerationJobs')
+    );
+
     const unsubActivity = onSnapshot(
       query(
         collection(db, 'activityEvents'),
@@ -630,9 +799,602 @@ function GradlyApp() {
       unsubFolders();
       unsubResources();
       unsubResourceVersions();
+      unsubStudioNotes();
+      unsubStudioVersions();
+      unsubGenerationJobs();
       unsubActivity();
     };
   }, [authReady, uid, wsId, reportListenerError]);
+
+  const handleOpenGeneratedDraft = useCallback(
+    (jobId: string, noteId: string) => {
+      markGenerationJobSeen(jobId).catch(() => {});
+      navigateRoute('notesStudio', { noteId });
+    },
+    [navigateRoute]
+  );
+
+  const executeStudioGenerationJob = useCallback(
+    async (job: StudioGenerationJob) => {
+      if (!uid || !wsId) return;
+      if (activeRunIdsRef.current.has(job.id)) return;
+
+      activeRunIdsRef.current.add(job.id);
+      const ctrl = new AbortController();
+      jobAbortCtrlsRef.current.set(job.id, ctrl);
+
+      const steps: Record<GenerationStepKey, StudioGenerationStepState> = {
+        fetching_link: { ...(job.steps?.fetching_link ?? { status: 'pending' }) },
+        reading_content: { ...(job.steps?.reading_content ?? { status: 'pending' }) },
+        extracting_topics: { ...(job.steps?.extracting_topics ?? { status: 'pending' }) },
+        writing_notes: { ...(job.steps?.writing_notes ?? { status: 'pending' }) },
+        saving_draft: { ...(job.steps?.saving_draft ?? { status: 'pending' }) },
+      };
+
+      let activeStep: GenerationStepKey = 'fetching_link';
+      let currentSources: StudioSourceItem[] = [];
+      try {
+        currentSources = JSON.parse(job.sourcesInputJson || '[]') as StudioSourceItem[];
+      } catch {
+        currentSources = [];
+      }
+      let currentDigest = job.sourcesDigestText || '';
+      let currentTopics = Array.isArray(job.extractedTopics) ? [...job.extractedTopics] : [];
+      let currentSourcesUsed = Array.isArray(job.sourcesUsed) ? [...job.sourcesUsed] : [];
+
+      const nowIso = () => new Date().toISOString();
+
+      try {
+        // Step 1: Fetching link (only re-fetches unready URLs or reports already-fetched URLs)
+        if (steps.fetching_link.status !== 'completed' && steps.fetching_link.status !== 'skipped') {
+          activeStep = 'fetching_link';
+          const urlSources = currentSources.filter(
+            (s) => s.kind === 'external_url' || s.kind === 'notebook_ref' || (s.kind === 'gradly_resource' && s.url && !s.extractedText)
+          );
+          if (urlSources.length === 0) {
+            steps.fetching_link = {
+              status: 'skipped',
+              detail: 'No external links attached',
+              finishedAt: nowIso(),
+            };
+            await updateStudioGenerationJob(job.id, {
+              currentStep: 'reading_content',
+              steps,
+            });
+          } else {
+            steps.fetching_link = {
+              status: 'active',
+              detail: `Fetching ${urlSources.length} link(s)…`,
+              startedAt: nowIso(),
+            };
+            await updateStudioGenerationJob(job.id, {
+              currentStep: 'fetching_link',
+              steps,
+            });
+
+            const nextSources: StudioSourceItem[] = [];
+            for (const src of currentSources) {
+              const isLink =
+                src.kind === 'external_url' ||
+                src.kind === 'notebook_ref' ||
+                (src.kind === 'gradly_resource' && Boolean(src.url) && src.status !== 'ready');
+              if (!isLink || !src.url) {
+                nextSources.push(src);
+                continue;
+              }
+              if (src.status === 'ready' && src.extractedText.trim().length >= 40) {
+                nextSources.push(src);
+                continue;
+              }
+              const res = await extractSourceViaServer(
+                {
+                  kind: src.kind === 'notebook_ref' ? 'notebook_ref' : 'external_url',
+                  name: src.name,
+                  url: src.url,
+                },
+                ctrl.signal
+              );
+              if (res.status !== 'ready' || res.extractedText.trim().length < 40) {
+                throw new Error(
+                  res.warning ||
+                    `Could not read content from "${src.name}". Upload a PDF or paste the text directly instead.`
+                );
+              }
+              nextSources.push({
+                ...src,
+                status: 'ready',
+                extractedText: res.extractedText,
+                charCount: res.charCount,
+                detectedTitle: res.detectedTitle,
+                pageCount: res.pageCount,
+                sourceKind: res.sourceKind,
+                errorMessage: undefined,
+                errorCode: undefined,
+              });
+            }
+            currentSources = nextSources;
+            steps.fetching_link = {
+              status: 'completed',
+              detail: `${urlSources.length} link source(s) fetched`,
+              startedAt: steps.fetching_link.startedAt ?? nowIso(),
+              finishedAt: nowIso(),
+            };
+            await updateStudioGenerationJob(job.id, {
+              sourcesInputJson: JSON.stringify(currentSources),
+              steps,
+            });
+          }
+        }
+
+        if (ctrl.signal.aborted) throw new DOMException('Aborted', 'AbortError');
+
+        // Step 2: Reading content
+        if (steps.reading_content.status !== 'completed' || !currentDigest.trim()) {
+          activeStep = 'reading_content';
+          steps.reading_content = {
+            status: 'active',
+            detail: 'Reading and validating extracted sources…',
+            startedAt: nowIso(),
+          };
+          await updateStudioGenerationJob(job.id, {
+            currentStep: 'reading_content',
+            steps,
+          });
+
+          const readRes = await readContentStep(
+            currentSources.map((s) => ({
+              name: s.name,
+              kind: s.kind,
+              status: s.status,
+              text: s.extractedText,
+              url: s.url,
+              imageDataUrl: s.imageDataUrl,
+              mimeType: s.mimeType,
+            })),
+            ctrl.signal
+          );
+          currentDigest = readRes.sourcesDigestText;
+          currentSourcesUsed = readRes.usableSourcesSummary;
+          steps.reading_content = {
+            status: 'completed',
+            detail: `${readRes.sourceCount} source(s) · ${readRes.totalChars.toLocaleString()} chars`,
+            startedAt: steps.reading_content.startedAt ?? nowIso(),
+            finishedAt: nowIso(),
+          };
+          await updateStudioGenerationJob(job.id, {
+            sourcesDigestText: currentDigest,
+            sourcesUsed: currentSourcesUsed,
+            steps,
+          });
+        }
+
+        if (ctrl.signal.aborted) throw new DOMException('Aborted', 'AbortError');
+
+        // Step 3: Extracting topics
+        if (steps.extracting_topics.status !== 'completed' || currentTopics.length === 0) {
+          activeStep = 'extracting_topics';
+          steps.extracting_topics = {
+            status: 'active',
+            detail: 'Identifying key topics from content…',
+            startedAt: nowIso(),
+          };
+          await updateStudioGenerationJob(job.id, {
+            currentStep: 'extracting_topics',
+            steps,
+          });
+
+          const topicRes = await extractTopicsStep(
+            {
+              provider: job.provider,
+              taskMode: job.taskMode,
+              geminiModel: job.geminiModel,
+              geminiLiteModel: job.geminiLiteModel,
+              openaiModel: job.openaiModel,
+              paidCallConsentGranted: job.paidCallConsentGranted,
+              userDailyLimit: job.userDailyLimit,
+              subjectName: job.subjectName,
+              chapterTitle: job.chapterTitle,
+              language: job.language,
+              sourcesDigestText: currentDigest,
+            },
+            ctrl.signal
+          );
+          currentTopics = topicRes.topics;
+          steps.extracting_topics = {
+            status: 'completed',
+            detail: `${currentTopics.length} topics extracted`,
+            startedAt: steps.extracting_topics.startedAt ?? nowIso(),
+            finishedAt: nowIso(),
+          };
+          await updateStudioGenerationJob(job.id, {
+            extractedTopics: currentTopics,
+            steps,
+          });
+        }
+
+        if (ctrl.signal.aborted) throw new DOMException('Aborted', 'AbortError');
+
+        // Step 4: Writing notes (live SSE token stream)
+        let finalContent = job.partialContent || '';
+        let suggestedTitle = job.suggestedTitle || job.chapterTitle || 'AI Study Notes';
+        let providerUsed: 'gemini' | 'openai' =
+          job.providerUsed === 'openai' ? 'openai' : 'gemini';
+        let modelUsed = job.modelUsed || job.geminiModel || 'gemini-3.8-flash';
+        let hasAddedExplanations = Boolean(job.hasAddedExplanations);
+
+        if (steps.writing_notes.status !== 'completed' || !finalContent.trim()) {
+          activeStep = 'writing_notes';
+          steps.writing_notes = {
+            status: 'active',
+            detail: 'Streaming structured notes…',
+            startedAt: nowIso(),
+          };
+          await updateStudioGenerationJob(job.id, {
+            currentStep: 'writing_notes',
+            partialContent: '',
+            steps,
+          });
+
+          let streamedText = '';
+          let lastCheckpointAt = 0;
+          const imageSources = currentSources
+            .filter((s) => Boolean(s.imageDataUrl))
+            .map((s) => ({ name: s.name, imageDataUrl: s.imageDataUrl! }));
+
+          const writeRes = await writeNotesStreamStep(
+            {
+              provider: job.provider,
+              taskMode: job.taskMode,
+              geminiModel: job.geminiModel,
+              geminiLiteModel: job.geminiLiteModel,
+              openaiModel: job.openaiModel,
+              paidCallConsentGranted: job.paidCallConsentGranted,
+              userDailyLimit: job.userDailyLimit,
+              notesType: job.notesType,
+              language: job.language,
+              subjectName: job.subjectName,
+              chapterTitle: job.chapterTitle,
+              includeAddedExplanations: job.includeAddedExplanations,
+              customInstructions: job.customInstructions,
+              extractedTopics: currentTopics,
+              sourcesDigestText: currentDigest,
+              sourcesSummary: currentSourcesUsed,
+              imageSources,
+            },
+            {
+              onDelta: (chunk) => {
+                streamedText += chunk;
+                setLiveJobStreams((prev) => ({ ...prev, [job.id]: streamedText }));
+                const now = Date.now();
+                if (now - lastCheckpointAt > 1400) {
+                  lastCheckpointAt = now;
+                  updateStudioGenerationJob(job.id, {
+                    partialContent: streamedText,
+                  }).catch(() => {});
+                }
+              },
+            },
+            ctrl.signal
+          );
+
+          finalContent = writeRes.content;
+          suggestedTitle = writeRes.suggestedTitle;
+          providerUsed = writeRes.providerUsed;
+          modelUsed = writeRes.modelUsed;
+          hasAddedExplanations = writeRes.hasAddedExplanations;
+          if (writeRes.sourcesUsed.length > 0) {
+            currentSourcesUsed = writeRes.sourcesUsed;
+          }
+
+          steps.writing_notes = {
+            status: 'completed',
+            detail: `${finalContent.length.toLocaleString()} chars generated (${modelUsed})`,
+            startedAt: steps.writing_notes.startedAt ?? nowIso(),
+            finishedAt: nowIso(),
+          };
+          await updateStudioGenerationJob(job.id, {
+            partialContent: finalContent,
+            suggestedTitle,
+            providerUsed,
+            modelUsed,
+            hasAddedExplanations,
+            sourcesUsed: currentSourcesUsed,
+            steps,
+          });
+
+          const curSettings = aiSettingsRef.current;
+          if (curSettings) {
+            updateUserAiSettings(uid, {
+              requestsToday: (curSettings.requestsToday || 0) + 1,
+              totalRequests: (curSettings.totalRequests || 0) + 1,
+            })
+              .then(() => {
+                setAiSettings((prev) =>
+                  prev
+                    ? {
+                        ...prev,
+                        requestsToday: (prev.requestsToday || 0) + 1,
+                        totalRequests: (prev.totalRequests || 0) + 1,
+                      }
+                    : prev
+                );
+              })
+              .catch(() => {});
+          }
+        }
+
+        if (ctrl.signal.aborted) throw new DOMException('Aborted', 'AbortError');
+
+        // Step 5: Saving draft to Firestore studioNotes (preserving any existing non-empty note!)
+        activeStep = 'saving_draft';
+        steps.saving_draft = {
+          status: 'active',
+          detail: 'Saving draft to Notes Studio…',
+          startedAt: nowIso(),
+        };
+        await updateStudioGenerationJob(job.id, {
+          currentStep: 'saving_draft',
+          steps,
+        });
+
+        let savedNoteId = job.resultNoteId || '';
+        if (!savedNoteId) {
+          const targetNote = job.targetNoteId
+            ? studioNotesRef.current.find((n) => n.id === job.targetNoteId)
+            : undefined;
+          const isTargetSafeBlank =
+            targetNote &&
+            (!targetNote.content.trim() ||
+              targetNote.content.trim().startsWith('# Chapter Overview\n\n## Core Concepts\n- Key concept 1'));
+
+          if (targetNote && isTargetSafeBlank) {
+            await updateStudioNote(targetNote.id, {
+              title: suggestedTitle || targetNote.title,
+              content: finalContent,
+              notesType: job.notesType,
+              language: job.language,
+              aiProvider: providerUsed,
+              aiModel: modelUsed,
+              hasAddedExplanations,
+              sourcesSummary: currentSourcesUsed,
+              status: 'draft',
+            });
+            savedNoteId = targetNote.id;
+          } else {
+            savedNoteId = await createStudioNote(uid, wsId, {
+              subjectId: job.subjectId,
+              chapterId: job.chapterId,
+              title: suggestedTitle || `${job.subjectName} — Study Notes`,
+              notesType: job.notesType,
+              content: finalContent,
+              language: job.language,
+              sourcesSummary: currentSourcesUsed,
+              aiProvider: providerUsed,
+              aiModel: modelUsed,
+              hasAddedExplanations,
+            });
+          }
+        }
+
+        steps.saving_draft = {
+          status: 'completed',
+          detail: 'Draft saved in Notes Studio',
+          startedAt: steps.saving_draft.startedAt ?? nowIso(),
+          finishedAt: nowIso(),
+        };
+
+        await updateStudioGenerationJob(job.id, {
+          status: 'completed',
+          currentStep: 'saving_draft',
+          resultNoteId: savedNoteId,
+          steps,
+          errorStep: '',
+          errorMessage: '',
+          readyUnread: true,
+        });
+
+        setLiveJobStreams((prev) => {
+          const next = { ...prev };
+          delete next[job.id];
+          return next;
+        });
+
+        showToast('success', `Notes ready: ${suggestedTitle}`, {
+          actionLabel: 'Open draft',
+          durationMs: 10000,
+          onAction: () => handleOpenGeneratedDraft(job.id, savedNoteId),
+        });
+      } catch (err) {
+        const isAbort =
+          ctrl.signal.aborted ||
+          (err instanceof DOMException && err.name === 'AbortError') ||
+          (err instanceof Error && err.name === 'AbortError');
+
+        setLiveJobStreams((prev) => {
+          const next = { ...prev };
+          delete next[job.id];
+          return next;
+        });
+
+        if (isAbort) {
+          steps[activeStep] = {
+            ...steps[activeStep],
+            status: 'cancelled',
+            error: 'Cancelled by user.',
+            finishedAt: nowIso(),
+          };
+          await updateStudioGenerationJob(job.id, {
+            status: 'cancelled',
+            steps,
+            errorStep: activeStep,
+            errorMessage: 'Cancelled by user.',
+          }).catch(() => {});
+        } else {
+          const msg =
+            err instanceof Error
+              ? err.message
+              : 'Generation failed at this step. Your sources remain saved.';
+          steps[activeStep] = {
+            ...steps[activeStep],
+            status: 'failed',
+            error: msg,
+            finishedAt: nowIso(),
+          };
+          await updateStudioGenerationJob(job.id, {
+            status: 'failed',
+            currentStep: activeStep,
+            steps,
+            errorStep: activeStep,
+            errorMessage: msg,
+          }).catch(() => {});
+        }
+      } finally {
+        activeRunIdsRef.current.delete(job.id);
+        jobAbortCtrlsRef.current.delete(job.id);
+      }
+    },
+    [uid, wsId, showToast, handleOpenGeneratedDraft]
+  );
+
+  // Auto-resume any persisted running job after page refresh or section navigation
+  useEffect(() => {
+    if (!uid || !wsId) return;
+    for (const job of studioGenerationJobs) {
+      if (job.status === 'running' && !activeRunIdsRef.current.has(job.id)) {
+        void executeStudioGenerationJob(job);
+      }
+    }
+  }, [uid, wsId, studioGenerationJobs, executeStudioGenerationJob]);
+
+  const handleStartGenerationJob = useCallback(
+    async (input: CreateGenerationJobInput): Promise<string> => {
+      if (!uid || !wsId) {
+        throw new Error('Sign in and select a workspace before generating notes.');
+      }
+      const jobId = await createStudioGenerationJob(uid, wsId, input);
+      const optimisticJob: StudioGenerationJob = {
+        id: jobId,
+        ownerId: uid,
+        workspaceId: wsId,
+        subjectId: input.subjectId,
+        chapterId: input.chapterId,
+        targetNoteId: input.targetNoteId,
+        resultNoteId: '',
+        status: 'running',
+        currentStep: 'fetching_link',
+        steps: buildInitialJobSteps(),
+        provider: input.provider,
+        taskMode: input.taskMode,
+        geminiModel: input.geminiModel,
+        geminiLiteModel: input.geminiLiteModel,
+        openaiModel: input.openaiModel,
+        paidCallConsentGranted: input.paidCallConsentGranted,
+        userDailyLimit: input.userDailyLimit,
+        notesType: input.notesType,
+        language: input.language,
+        subjectName: input.subjectName,
+        chapterTitle: input.chapterTitle,
+        includeAddedExplanations: input.includeAddedExplanations,
+        customInstructions: input.customInstructions,
+        sourcesInputJson: input.sourcesInputJson,
+        sourcesDigestText: '',
+        extractedTopics: [],
+        partialContent: '',
+        suggestedTitle: '',
+        hasAddedExplanations: false,
+        sourcesUsed: [],
+        readyUnread: false,
+      };
+      void executeStudioGenerationJob(optimisticJob);
+      return jobId;
+    },
+    [uid, wsId, executeStudioGenerationJob]
+  );
+
+  const handleRetryGenerationJob = useCallback(
+    async (jobId: string, overrides?: { taskMode?: 'standard' | 'lite'; paidCallConsentGranted?: boolean }) => {
+      const existing = jobsRef.current.find((j) => j.id === jobId);
+      if (!existing || activeRunIdsRef.current.has(jobId)) return;
+
+      const nextSteps: Record<GenerationStepKey, StudioGenerationStepState> = {
+        fetching_link: { ...(existing.steps?.fetching_link ?? { status: 'pending' }) },
+        reading_content: { ...(existing.steps?.reading_content ?? { status: 'pending' }) },
+        extracting_topics: { ...(existing.steps?.extracting_topics ?? { status: 'pending' }) },
+        writing_notes: { ...(existing.steps?.writing_notes ?? { status: 'pending' }) },
+        saving_draft: { ...(existing.steps?.saving_draft ?? { status: 'pending' }) },
+      };
+      (Object.keys(nextSteps) as GenerationStepKey[]).forEach((k) => {
+        if (nextSteps[k].status === 'failed' || nextSteps[k].status === 'cancelled' || nextSteps[k].status === 'active') {
+          nextSteps[k] = { status: 'pending' };
+        }
+      });
+
+      const resumeStep =
+        (
+          [
+            'fetching_link',
+            'reading_content',
+            'extracting_topics',
+            'writing_notes',
+            'saving_draft',
+          ] as GenerationStepKey[]
+        ).find((k) => nextSteps[k].status === 'pending') ?? 'fetching_link';
+
+      await updateStudioGenerationJob(jobId, {
+        status: 'running',
+        currentStep: resumeStep,
+        steps: nextSteps,
+        errorStep: '',
+        errorMessage: '',
+        ...(overrides?.taskMode ? { taskMode: overrides.taskMode } : {}),
+        ...(overrides?.paidCallConsentGranted !== undefined
+          ? { paidCallConsentGranted: overrides.paidCallConsentGranted }
+          : {}),
+      });
+
+      const resumedJob: StudioGenerationJob = {
+        ...existing,
+        status: 'running',
+        currentStep: resumeStep,
+        steps: nextSteps,
+        errorStep: undefined,
+        errorMessage: undefined,
+        ...(overrides?.taskMode ? { taskMode: overrides.taskMode } : {}),
+        ...(overrides?.paidCallConsentGranted !== undefined
+          ? { paidCallConsentGranted: overrides.paidCallConsentGranted }
+          : {}),
+      };
+      void executeStudioGenerationJob(resumedJob);
+    },
+    [executeStudioGenerationJob]
+  );
+
+  const handleCancelGenerationJob = useCallback(async (jobId: string) => {
+    const ctrl = jobAbortCtrlsRef.current.get(jobId);
+    if (ctrl) {
+      ctrl.abort();
+      return;
+    }
+    // Fallback if job wasn't running locally (e.g. stale state)
+    const existing = jobsRef.current.find((j) => j.id === jobId);
+    if (!existing) return;
+    const steps: Record<GenerationStepKey, StudioGenerationStepState> = {
+      ...(existing.steps ?? buildInitialJobSteps()),
+    };
+    const activeK = existing.currentStep || 'fetching_link';
+    steps[activeK] = {
+      ...steps[activeK],
+      status: 'cancelled',
+      error: 'Cancelled by user.',
+      finishedAt: new Date().toISOString(),
+    };
+    await updateStudioGenerationJob(jobId, {
+      status: 'cancelled',
+      steps,
+      errorStep: activeK,
+      errorMessage: 'Cancelled by user.',
+    });
+  }, []);
 
   const runMutation = useCallback(
     async <T,>(fn: () => Promise<T>, successText?: string): Promise<T> => {
@@ -651,18 +1413,155 @@ function GradlyApp() {
     [showToast]
   );
 
-  const handleSignIn = async () => {
+  const handleSignInGoogle = async (rememberMe: boolean) => {
     setAuthError(null);
     try {
+      await setPersistence(
+        auth,
+        rememberMe ? browserLocalPersistence : browserSessionPersistence
+      );
       await signInWithPopup(auth, googleProvider);
+      setPendingGoogleCred(null);
     } catch (err) {
-      const msg =
-        err instanceof Error ? err.message : 'Google sign-in could not be completed.';
-      setAuthError(msg);
+      const code = extractFirebaseErrorCode(err);
+      if (code === 'auth/account-exists-with-different-credential') {
+        const credential = GoogleAuthProvider.credentialFromError(
+          err as Parameters<typeof GoogleAuthProvider.credentialFromError>[0]
+        );
+        const emailFromErr =
+          (err as { customData?: { email?: string } })?.customData?.email ?? '';
+        if (credential) {
+          setPendingGoogleCred({ credential, email: emailFromErr });
+        }
+      }
+      setAuthError(formatAuthError(err, 'Google sign-in could not be completed.'));
     }
   };
 
+  const handleSignInEmail = async (
+    email: string,
+    password: string,
+    rememberMe: boolean
+  ) => {
+    setAuthError(null);
+    try {
+      await setPersistence(
+        auth,
+        rememberMe ? browserLocalPersistence : browserSessionPersistence
+      );
+      const cred = await signInWithEmailAndPassword(auth, email, password);
+      if (pendingGoogleCred && cred.user) {
+        try {
+          await linkWithCredential(cred.user, pendingGoogleCred.credential);
+          await cred.user.reload();
+          await cred.user.getIdToken(true);
+          setPendingGoogleCred(null);
+          setUser(auth.currentUser);
+          setAuthRevision((v) => v + 1);
+          showToast('success', 'Linked Google account to your Gradly profile.');
+        } catch (linkErr) {
+          setAuthError(formatAuthError(linkErr, 'Signed in, but could not link Google credential.'));
+        }
+      }
+      if (auth.currentUser?.emailVerified) {
+        await bootstrapVerifiedUser(auth.currentUser);
+      }
+    } catch (err) {
+      setAuthError(formatAuthError(err, 'Could not sign in with email and password.'));
+    }
+  };
+
+  const handleSignUpEmail = async (
+    name: string,
+    email: string,
+    password: string,
+    rememberMe: boolean
+  ) => {
+    setAuthError(null);
+    try {
+      await setPersistence(
+        auth,
+        rememberMe ? browserLocalPersistence : browserSessionPersistence
+      );
+      const cred = await createUserWithEmailAndPassword(auth, email, password);
+      if (name.trim()) {
+        await updateProfile(cred.user, { displayName: name.trim() });
+      }
+      await sendEmailVerification(cred.user);
+      setUser(auth.currentUser);
+      setAuthRevision((v) => v + 1);
+    } catch (err) {
+      setAuthError(formatAuthError(err, 'Could not create your account.'));
+    }
+  };
+
+  const handleSendPasswordReset = async (email: string) => {
+    setAuthError(null);
+    try {
+      await sendPasswordResetEmail(auth, email);
+    } catch (err) {
+      setAuthError(formatAuthError(err, 'Could not send password reset email.'));
+      throw err;
+    }
+  };
+
+  const handleCheckVerification = async (): Promise<boolean> => {
+    if (!auth.currentUser) return false;
+    setAuthError(null);
+    try {
+      await auth.currentUser.reload();
+      if (auth.currentUser.emailVerified) {
+        await auth.currentUser.getIdToken(true);
+        setUser(auth.currentUser);
+        setAuthRevision((v) => v + 1);
+        await bootstrapVerifiedUser(auth.currentUser);
+        return true;
+      }
+      return false;
+    } catch (err) {
+      setAuthError(formatAuthError(err, 'Could not check email verification status.'));
+      return false;
+    }
+  };
+
+  const handleResendVerification = async () => {
+    if (!auth.currentUser) return;
+    setAuthError(null);
+    try {
+      await sendEmailVerification(auth.currentUser);
+    } catch (err) {
+      setAuthError(formatAuthError(err, 'Could not resend verification email.'));
+      throw err;
+    }
+  };
+
+  const handleLinkGoogleProvider = async () => {
+    if (!auth.currentUser) return;
+    await linkWithPopup(auth.currentUser, googleProvider);
+    await auth.currentUser.reload();
+    await auth.currentUser.getIdToken(true);
+    setUser(auth.currentUser);
+    setAuthRevision((v) => v + 1);
+    showToast('success', 'Google sign-in linked to your account.');
+  };
+
+  const handleLinkPasswordProvider = async (newPassword: string) => {
+    if (!auth.currentUser || !auth.currentUser.email) {
+      throw new Error('An email address on your account is required to add password sign-in.');
+    }
+    const cred = EmailAuthProvider.credential(auth.currentUser.email, newPassword);
+    await linkWithCredential(auth.currentUser, cred);
+    await auth.currentUser.reload();
+    setUser(auth.currentUser);
+    setAuthRevision((v) => v + 1);
+    showToast('success', 'Password sign-in added to your account.');
+  };
+
   const handleSignOut = async () => {
+    setAuthError(null);
+    setPendingGoogleCred(null);
+    historyStackRef.current = [];
+    applyRoute({ page: 'home', query: {} }, false);
     await signOut(auth);
   };
 
@@ -832,7 +1731,7 @@ function GradlyApp() {
   );
 
   // Signal the pre-bundle HTML launch loader as soon as auth & initial workspace state settle.
-  const appIsReady = authReady && (!user || (!bootstrapping && workspaceLoaded));
+  const appIsReady = authReady && (!isVerifiedUser || (!bootstrapping && workspaceLoaded));
   useEffect(() => {
     if (appIsReady) {
       window.__gradlyAppReady?.();
@@ -851,12 +1750,22 @@ function GradlyApp() {
     );
   }
 
-  // Unauthenticated gate
-  if (!user) {
+  // Protected Auth & Verification Gate
+  if (!user || !user.emailVerified) {
     return (
       <AuthGate
-        onSignIn={handleSignIn}
+        pendingVerificationUser={user && !user.emailVerified ? user : null}
+        pendingLinkEmail={pendingGoogleCred?.email ?? null}
+        onSignInGoogle={handleSignInGoogle}
+        onSignInEmail={handleSignInEmail}
+        onSignUpEmail={handleSignUpEmail}
+        onSendPasswordReset={handleSendPasswordReset}
+        onCheckVerification={handleCheckVerification}
+        onResendVerification={handleResendVerification}
+        onSignOutPending={handleSignOut}
+        onClearPendingLink={() => setPendingGoogleCred(null)}
         error={authError}
+        onClearError={() => setAuthError(null)}
         theme={theme}
         onToggleTheme={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
       />
@@ -1017,6 +1926,25 @@ function GradlyApp() {
         saveStatus={saveStatus}
         onOpenSearch={() => setSearchOpen(true)}
         onOpenQuickAdd={() => setQuickAddState({ open: true, tab: 'chapter' })}
+        studioJobState={
+          studioGenerationJobs.some((j) => j.status === 'running')
+            ? 'running'
+            : studioGenerationJobs.some(
+                (j) => j.status === 'completed' && j.readyUnread && j.resultNoteId
+              )
+            ? 'ready'
+            : 'idle'
+        }
+        onOpenReadyNotesDraft={() => {
+          const readyJob = studioGenerationJobs.find(
+            (j) => j.status === 'completed' && j.readyUnread && j.resultNoteId
+          );
+          if (readyJob && readyJob.resultNoteId) {
+            handleOpenGeneratedDraft(readyJob.id, readyJob.resultNoteId);
+          } else {
+            navigateRoute('notesStudio');
+          }
+        }}
       >
         {route.page === 'home' && (
           <HomeDashboard
@@ -1025,6 +1953,7 @@ function GradlyApp() {
             subjects={subjects}
             chapters={chapters}
             resources={resources}
+            studioNotes={studioNotes}
             activities={activities}
             onOpenPanel={setActivePanel}
             onNavigateRoute={navigateRoute}
@@ -1167,6 +2096,83 @@ function GradlyApp() {
           />
         )}
 
+        {route.page === 'notesStudio' && (
+          <NotesStudioView
+            subjects={subjects}
+            chapters={chapters}
+            folders={resourceFolders}
+            resources={resources}
+            studioNotes={studioNotes}
+            studioVersions={studioVersions}
+            studioGenerationJobs={studioGenerationJobs}
+            liveJobStreams={liveJobStreams}
+            aiSettings={aiSettings}
+            initialSubjectId={route.query.subject ?? 'all'}
+            initialChapterId={route.query.chapter ?? 'all'}
+            initialNoteId={route.query.noteId}
+            initialMode={route.query.mode}
+            onNavigateRoute={navigateRoute}
+            onBack={handleBack}
+            onCreateNote={(input) =>
+              runMutation(
+                () => createStudioNote(user.uid, workspace.id, input),
+                `Created "${input.title}"`
+              )
+            }
+            onUpdateNote={(noteId, updates) =>
+              runMutation(() => updateStudioNote(noteId, updates))
+            }
+            onTouchOpened={(noteId) => {
+              const unreadForNote = studioGenerationJobs.find(
+                (j) => j.status === 'completed' && j.readyUnread && j.resultNoteId === noteId
+              );
+              if (unreadForNote) {
+                markGenerationJobSeen(unreadForNote.id).catch(() => {});
+              }
+              return touchStudioNoteOpened(noteId);
+            }}
+            onSaveVersion={(note, next) =>
+              runMutation(
+                () => saveStudioNoteVersion(user.uid, note, next),
+                `Saved snapshot v${(note.version || 1) + 1}`
+              )
+            }
+            onRestoreVersion={(note, snapshot) =>
+              runMutation(
+                () => restoreStudioNoteVersion(user.uid, note, snapshot),
+                `Restored v${snapshot.version}`
+              )
+            }
+            onDeleteNote={(note) =>
+              runMutation(
+                () => deleteStudioNote(user.uid, note),
+                `Deleted "${note.title}"`
+              )
+            }
+            onSaveToLibrary={(note, options) => {
+              const linked = note.linkedResourceId
+                ? resources.find((r) => r.id === note.linkedResourceId)
+                : undefined;
+              return runMutation(
+                () => saveStudioNoteToLibrary(user.uid, note, linked, options),
+                linked
+                  ? `Saved v${linked.version + 1} to Notes Library`
+                  : `Saved "${note.title}" to Notes Library`
+              );
+            }}
+            onUpdateAiSettings={async (updates) => {
+              await runMutation(() => updateUserAiSettings(user.uid, updates));
+              setAiSettings((prev) => (prev ? { ...prev, ...updates } : prev));
+            }}
+            onStartGenerationJob={handleStartGenerationJob}
+            onRetryGenerationJob={handleRetryGenerationJob}
+            onCancelGenerationJob={handleCancelGenerationJob}
+            onOpenGeneratedDraft={handleOpenGeneratedDraft}
+            onOpenResource={handleOpenResource}
+            onNotify={showToast}
+          />
+        )}
+
         {route.page === 'subjectWorkspace' &&
           (workspaceSubject ? (
             <SubjectWorkspaceView
@@ -1175,6 +2181,7 @@ function GradlyApp() {
               chapters={chapters}
               folders={resourceFolders}
               resources={resources}
+              studioNotes={studioNotes}
               activeTab={
                 (['overview', 'syllabus', 'notes', 'resources', 'practice', 'revision', 'tests', 'analytics'].includes(
                   route.query.tab ?? ''
@@ -1303,10 +2310,12 @@ function GradlyApp() {
 
         {route.page === 'settings' && (
           <SettingsView
+            key={`settings-${authRevision}`}
             workspace={workspace}
             workspaces={workspaces}
             userEmail={user.email ?? ''}
             userDisplayName={userDisplayName}
+            linkedProviderIds={user.providerData.map((p) => p.providerId)}
             theme={theme}
             subjects={subjects}
             sections={sections}
@@ -1325,15 +2334,23 @@ function GradlyApp() {
               })
             }
             onChangeTheme={handleChangeTheme}
+            onLinkGoogle={handleLinkGoogleProvider}
+            onLinkPassword={handleLinkPasswordProvider}
             onSignOut={handleSignOut}
             onNavigate={handleSelectNavSection}
             onBack={handleBack}
+            aiSettings={aiSettings}
+            onUpdateAiSettings={async (updates) => {
+              await runMutation(() => updateUserAiSettings(user.uid, updates), 'AI settings updated');
+              setAiSettings((prev) => (prev ? { ...prev, ...updates } : prev));
+            }}
           />
         )}
 
         {route.page !== 'home' &&
           route.page !== 'progress' &&
           route.page !== 'notes' &&
+          route.page !== 'notesStudio' &&
           route.page !== 'activity' &&
           route.page !== 'subjects' &&
           route.page !== 'subjectWorkspace' &&
@@ -1419,6 +2436,14 @@ function GradlyApp() {
             tab: 'library',
             subject: ch.subjectId,
             chapter: ch.id,
+          })
+        }
+        studioNotes={studioNotes}
+        onOpenStudioForChapter={(ch, noteId) =>
+          navigateRoute('notesStudio', {
+            subject: ch.subjectId,
+            chapter: ch.id,
+            noteId,
           })
         }
       />

@@ -65,6 +65,10 @@ export function WorkspaceSetup({
     e.preventDefault();
     setError(null);
 
+    if (!studentName.trim()) {
+      setError('Please enter your name.');
+      return;
+    }
     if (!academicYear.trim()) {
       setError('Please enter an academic year.');
       return;
@@ -175,15 +179,16 @@ export function WorkspaceSetup({
                   htmlFor="setup-student-name"
                   className="block text-[13px] font-medium text-[#665F54] dark:text-[#A9A193] mb-1.5"
                 >
-                  Display name (optional)
+                  Your name
                 </label>
                 <input
                   id="setup-student-name"
                   type="text"
+                  required
                   maxLength={100}
                   value={studentName}
                   onChange={(e) => setStudentName(e.target.value)}
-                  placeholder="Your name"
+                  placeholder="Your full name"
                   className={inputClass}
                 />
               </div>

@@ -217,6 +217,72 @@ service cloud.firestore {
         && getAfter(/databases/$(database)/documents/resources/$(resId)).data.ownerId == request.auth.uid;
     }
 
+    function isOwnedStudioNoteAfter(noteId) {
+      return isValidId(noteId)
+        && getAfter(/databases/$(database)/documents/studioNotes/$(noteId)).data.ownerId == request.auth.uid;
+    }
+
+    function isValidStudioNotesType(t) {
+      return t == 'freeform'
+        || t == 'complete_chapter'
+        || t == 'detailed_explanatory'
+        || t == 'short_revision'
+        || t == 'last_minute_sheet'
+        || t == 'definitions'
+        || t == 'formula_sheet'
+        || t == 'dates_facts'
+        || t == 'qa_notes'
+        || t == 'topic_summary'
+        || t == 'custom';
+    }
+
+    function isValidStudioTemplate(t) {
+      return t == 'classic_academic'
+        || t == 'minimal'
+        || t == 'detailed_chapter'
+        || t == 'quick_revision'
+        || t == 'formula_sheet'
+        || t == 'qa_sheet';
+    }
+
+    function isValidStudioDesign(d) {
+      return d is map
+        && d.size() <= 12
+        && d.keys().hasOnly([
+          'fontFamily', 'fontSizePt', 'marginMm', 'lineSpacing',
+          'headerText', 'footerText', 'showPageNumbers', 'showSubjectHeader', 'inkFriendly'
+        ])
+        && (!('fontFamily' in d) || (d.fontFamily is string && d.fontFamily.size() <= 60))
+        && (!('fontSizePt' in d) || (d.fontSizePt is number && d.fontSizePt >= 8 && d.fontSizePt <= 20))
+        && (!('marginMm' in d) || (d.marginMm is number && d.marginMm >= 8 && d.marginMm <= 36))
+        && (!('lineSpacing' in d) || (d.lineSpacing is number && d.lineSpacing >= 1 && d.lineSpacing <= 2.5))
+        && hasOptString(d, 'headerText', 120)
+        && hasOptString(d, 'footerText', 120)
+        && hasOptBool(d, 'showPageNumbers')
+        && hasOptBool(d, 'showSubjectHeader')
+        && hasOptBool(d, 'inkFriendly');
+    }
+
+    function isValidSourcesSummary(arr) {
+      return arr is list
+        && arr.size() <= 15
+        && isSafeStrAt(arr, 0, 200)
+        && isSafeStrAt(arr, 1, 200)
+        && isSafeStrAt(arr, 2, 200)
+        && isSafeStrAt(arr, 3, 200)
+        && isSafeStrAt(arr, 4, 200)
+        && isSafeStrAt(arr, 5, 200)
+        && isSafeStrAt(arr, 6, 200)
+        && isSafeStrAt(arr, 7, 200)
+        && isSafeStrAt(arr, 8, 200)
+        && isSafeStrAt(arr, 9, 200)
+        && isSafeStrAt(arr, 10, 200)
+        && isSafeStrAt(arr, 11, 200)
+        && isSafeStrAt(arr, 12, 200)
+        && isSafeStrAt(arr, 13, 200)
+        && isSafeStrAt(arr, 14, 200);
+    }
+
     // -------------------------------------------------------------------------
     // Entity Create Blueprints
     // -------------------------------------------------------------------------
@@ -570,6 +636,272 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidStudioNote(data) {
+      return data.keys().hasAll([
+          'ownerId', 'workspaceId', 'subjectId', 'title', 'notesType', 'status',
+          'content', 'language', 'templateId', 'design', 'sourcesSummary',
+          'aiProvider', 'hasAddedExplanations', 'version', 'archived', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'workspaceId', 'subjectId', 'chapterId', 'title', 'notesType',
+          'status', 'content', 'language', 'templateId', 'design', 'sourcesSummary',
+          'aiProvider', 'aiModel', 'hasAddedExplanations', 'linkedResourceId',
+          'version', 'archived', 'lastOpenedAt', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isValidId(data.workspaceId)
+        && isValidId(data.subjectId)
+        && hasOptId(data, 'chapterId')
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && isValidStudioNotesType(data.notesType)
+        && (data.status == 'draft' || data.status == 'final')
+        && data.content is string && data.content.size() <= 250000
+        && data.language is string && data.language.size() >= 1 && data.language.size() <= 40
+        && isValidStudioTemplate(data.templateId)
+        && isValidStudioDesign(data.design)
+        && isValidSourcesSummary(data.sourcesSummary)
+        && (data.aiProvider == 'none' || data.aiProvider == 'gemini' || data.aiProvider == 'openai')
+        && hasOptString(data, 'aiModel', 80)
+        && data.hasAddedExplanations is bool
+        && hasOptId(data, 'linkedResourceId')
+        && data.version is number && data.version >= 1 && data.version <= 1000
+        && data.archived is bool
+        && hasOptString(data, 'lastOpenedAt', 40)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function areValidStudioNoteChanges(data, affected) {
+      return (!('subjectId' in affected) || isValidId(data.subjectId))
+        && (!('chapterId' in affected) || hasOptId(data, 'chapterId'))
+        && (!('title' in affected) || (data.title is string && data.title.size() >= 1 && data.title.size() <= 160))
+        && (!('notesType' in affected) || isValidStudioNotesType(data.notesType))
+        && (!('status' in affected) || (data.status == 'draft' || data.status == 'final'))
+        && (!('content' in affected) || (data.content is string && data.content.size() <= 250000))
+        && (!('language' in affected) || (data.language is string && data.language.size() >= 1 && data.language.size() <= 40))
+        && (!('templateId' in affected) || isValidStudioTemplate(data.templateId))
+        && (!('design' in affected) || isValidStudioDesign(data.design))
+        && (!('sourcesSummary' in affected) || isValidSourcesSummary(data.sourcesSummary))
+        && (!('aiProvider' in affected) || (data.aiProvider == 'none' || data.aiProvider == 'gemini' || data.aiProvider == 'openai'))
+        && (!('aiModel' in affected) || hasOptString(data, 'aiModel', 80))
+        && (!('hasAddedExplanations' in affected) || data.hasAddedExplanations is bool)
+        && (!('linkedResourceId' in affected) || hasOptId(data, 'linkedResourceId'))
+        && (!('version' in affected) || (data.version is number && data.version >= 1 && data.version <= 1000))
+        && (!('archived' in affected) || data.archived is bool)
+        && (!('lastOpenedAt' in affected) || hasOptString(data, 'lastOpenedAt', 40));
+    }
+
+    function isValidStudioNoteVersion(data) {
+      return data.keys().hasAll([
+          'ownerId', 'workspaceId', 'noteId', 'version', 'title', 'content', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'workspaceId', 'noteId', 'version', 'title', 'content',
+          'templateId', 'design', 'aiProvider', 'aiModel', 'note', 'createdAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isValidId(data.workspaceId)
+        && isValidId(data.noteId)
+        && data.version is number && data.version >= 1 && data.version <= 1000
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.content is string && data.content.size() <= 250000
+        && (!('templateId' in data) || isValidStudioTemplate(data.templateId))
+        && (!('design' in data) || isValidStudioDesign(data.design))
+        && (!('aiProvider' in data) || (data.aiProvider == 'none' || data.aiProvider == 'gemini' || data.aiProvider == 'openai'))
+        && hasOptString(data, 'aiModel', 80)
+        && hasOptString(data, 'note', 300)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidUserAiSettings(data) {
+      return data.keys().hasAll([
+          'ownerId', 'preferredProvider', 'geminiModel', 'openaiModel',
+          'paidCallConsentGranted', 'dailyRequestLimit', 'requestsToday',
+          'usageDate', 'totalRequests', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'preferredProvider', 'geminiModel', 'geminiLiteModel', 'openaiModel',
+          'paidCallConsentGranted', 'dailyRequestLimit', 'requestsToday',
+          'usageDate', 'totalRequests', 'lastTestedProvider', 'lastTestedAt',
+          'lastTestOk', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && (data.preferredProvider == 'auto' || data.preferredProvider == 'gemini' || data.preferredProvider == 'openai')
+        && data.geminiModel is string && data.geminiModel.size() >= 1 && data.geminiModel.size() <= 80
+        && hasOptString(data, 'geminiLiteModel', 80)
+        && data.openaiModel is string && data.openaiModel.size() >= 1 && data.openaiModel.size() <= 80
+        && data.paidCallConsentGranted is bool
+        && data.dailyRequestLimit is number && data.dailyRequestLimit >= 1 && data.dailyRequestLimit <= 500
+        && data.requestsToday is number && data.requestsToday >= 0 && data.requestsToday <= 1000
+        && data.usageDate is string && data.usageDate.size() <= 20
+        && data.totalRequests is number && data.totalRequests >= 0 && data.totalRequests <= 1000000
+        && hasOptString(data, 'lastTestedProvider', 100)
+        && hasOptString(data, 'lastTestedAt', 40)
+        && hasOptBool(data, 'lastTestOk')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function areValidUserAiSettingsChanges(data, affected) {
+      return (!('preferredProvider' in affected) || (data.preferredProvider == 'auto' || data.preferredProvider == 'gemini' || data.preferredProvider == 'openai'))
+        && (!('geminiModel' in affected) || (data.geminiModel is string && data.geminiModel.size() >= 1 && data.geminiModel.size() <= 80))
+        && (!('geminiLiteModel' in affected) || hasOptString(data, 'geminiLiteModel', 80))
+        && (!('openaiModel' in affected) || (data.openaiModel is string && data.openaiModel.size() >= 1 && data.openaiModel.size() <= 80))
+        && (!('paidCallConsentGranted' in affected) || data.paidCallConsentGranted is bool)
+        && (!('dailyRequestLimit' in affected) || (data.dailyRequestLimit is number && data.dailyRequestLimit >= 1 && data.dailyRequestLimit <= 500))
+        && (!('requestsToday' in affected) || (data.requestsToday is number && data.requestsToday >= 0 && data.requestsToday <= 1000))
+        && (!('usageDate' in affected) || (data.usageDate is string && data.usageDate.size() <= 20))
+        && (!('totalRequests' in affected) || (data.totalRequests is number && data.totalRequests >= 0 && data.totalRequests <= 1000000))
+        && (!('lastTestedProvider' in affected) || hasOptString(data, 'lastTestedProvider', 100))
+        && (!('lastTestedAt' in affected) || hasOptString(data, 'lastTestedAt', 40))
+        && (!('lastTestOk' in affected) || data.lastTestOk is bool);
+    }
+
+    function isValidGenStepKey(k) {
+      return k == 'fetching_link'
+        || k == 'reading_content'
+        || k == 'extracting_topics'
+        || k == 'writing_notes'
+        || k == 'saving_draft';
+    }
+
+    function isValidGenStepObj(s) {
+      return s is map
+        && s.keys().hasOnly(['status', 'detail', 'error', 'startedAt', 'finishedAt'])
+        && ('status' in s)
+        && (s.status == 'pending' || s.status == 'active' || s.status == 'completed'
+            || s.status == 'skipped' || s.status == 'failed' || s.status == 'cancelled')
+        && hasOptString(s, 'detail', 400)
+        && hasOptString(s, 'error', 1000)
+        && hasOptString(s, 'startedAt', 40)
+        && hasOptString(s, 'finishedAt', 40);
+    }
+
+    function isValidGenStepsMap(steps) {
+      return steps is map
+        && steps.keys().hasAll(['fetching_link', 'reading_content', 'extracting_topics', 'writing_notes', 'saving_draft'])
+        && steps.keys().hasOnly(['fetching_link', 'reading_content', 'extracting_topics', 'writing_notes', 'saving_draft'])
+        && isValidGenStepObj(steps.fetching_link)
+        && isValidGenStepObj(steps.reading_content)
+        && isValidGenStepObj(steps.extracting_topics)
+        && isValidGenStepObj(steps.writing_notes)
+        && isValidGenStepObj(steps.saving_draft);
+    }
+
+    function isValidTopicsList(arr) {
+      return arr is list
+        && arr.size() <= 25
+        && isSafeStrAt(arr, 0, 200)
+        && isSafeStrAt(arr, 1, 200)
+        && isSafeStrAt(arr, 2, 200)
+        && isSafeStrAt(arr, 3, 200)
+        && isSafeStrAt(arr, 4, 200)
+        && isSafeStrAt(arr, 5, 200)
+        && isSafeStrAt(arr, 6, 200)
+        && isSafeStrAt(arr, 7, 200)
+        && isSafeStrAt(arr, 8, 200)
+        && isSafeStrAt(arr, 9, 200)
+        && isSafeStrAt(arr, 10, 200)
+        && isSafeStrAt(arr, 11, 200)
+        && isSafeStrAt(arr, 12, 200)
+        && isSafeStrAt(arr, 13, 200)
+        && isSafeStrAt(arr, 14, 200)
+        && isSafeStrAt(arr, 15, 200)
+        && isSafeStrAt(arr, 16, 200)
+        && isSafeStrAt(arr, 17, 200)
+        && isSafeStrAt(arr, 18, 200)
+        && isSafeStrAt(arr, 19, 200)
+        && isSafeStrAt(arr, 20, 200)
+        && isSafeStrAt(arr, 21, 200)
+        && isSafeStrAt(arr, 22, 200)
+        && isSafeStrAt(arr, 23, 200)
+        && isSafeStrAt(arr, 24, 200);
+    }
+
+    function isValidStudioGenerationJob(data) {
+      return data.keys().hasAll([
+          'ownerId', 'workspaceId', 'subjectId', 'status', 'currentStep', 'steps',
+          'provider', 'taskMode', 'geminiModel', 'geminiLiteModel', 'openaiModel',
+          'paidCallConsentGranted', 'userDailyLimit', 'notesType', 'language',
+          'subjectName', 'chapterTitle', 'includeAddedExplanations', 'customInstructions',
+          'sourcesInputJson', 'sourcesDigestText', 'extractedTopics', 'partialContent',
+          'suggestedTitle', 'hasAddedExplanations', 'sourcesUsed', 'readyUnread',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'workspaceId', 'subjectId', 'chapterId', 'targetNoteId', 'resultNoteId',
+          'status', 'currentStep', 'steps', 'provider', 'taskMode',
+          'geminiModel', 'geminiLiteModel', 'openaiModel', 'paidCallConsentGranted',
+          'userDailyLimit', 'notesType', 'language', 'subjectName', 'chapterTitle',
+          'includeAddedExplanations', 'customInstructions', 'sourcesInputJson',
+          'sourcesDigestText', 'extractedTopics', 'partialContent', 'suggestedTitle',
+          'providerUsed', 'modelUsed', 'hasAddedExplanations', 'sourcesUsed',
+          'errorStep', 'errorMessage', 'readyUnread', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isValidId(data.workspaceId)
+        && isValidId(data.subjectId)
+        && hasOptId(data, 'chapterId')
+        && hasOptId(data, 'targetNoteId')
+        && hasOptId(data, 'resultNoteId')
+        && (data.status == 'running' || data.status == 'completed' || data.status == 'failed' || data.status == 'cancelled')
+        && isValidGenStepKey(data.currentStep)
+        && isValidGenStepsMap(data.steps)
+        && (data.provider == 'auto' || data.provider == 'gemini' || data.provider == 'openai')
+        && (data.taskMode == 'standard' || data.taskMode == 'lite')
+        && data.geminiModel is string && data.geminiModel.size() <= 80
+        && data.geminiLiteModel is string && data.geminiLiteModel.size() <= 80
+        && data.openaiModel is string && data.openaiModel.size() <= 80
+        && data.paidCallConsentGranted is bool
+        && data.userDailyLimit is number && data.userDailyLimit >= 1 && data.userDailyLimit <= 500
+        && isValidStudioNotesType(data.notesType)
+        && data.language is string && data.language.size() <= 40
+        && data.subjectName is string && data.subjectName.size() <= 120
+        && data.chapterTitle is string && data.chapterTitle.size() <= 160
+        && data.includeAddedExplanations is bool
+        && data.customInstructions is string && data.customInstructions.size() <= 2000
+        && data.sourcesInputJson is string && data.sourcesInputJson.size() <= 180000
+        && data.sourcesDigestText is string && data.sourcesDigestText.size() <= 120000
+        && isValidTopicsList(data.extractedTopics)
+        && data.partialContent is string && data.partialContent.size() <= 250000
+        && data.suggestedTitle is string && data.suggestedTitle.size() <= 160
+        && (!('providerUsed' in data) || (data.providerUsed == '' || data.providerUsed == 'gemini' || data.providerUsed == 'openai'))
+        && hasOptString(data, 'modelUsed', 80)
+        && data.hasAddedExplanations is bool
+        && isValidSourcesSummary(data.sourcesUsed)
+        && (!('errorStep' in data) || (data.errorStep == '' || isValidGenStepKey(data.errorStep)))
+        && hasOptString(data, 'errorMessage', 1000)
+        && data.readyUnread is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function areValidStudioGenerationJobChanges(data, affected) {
+      return (!('resultNoteId' in affected) || hasOptId(data, 'resultNoteId'))
+        && (!('targetNoteId' in affected) || hasOptId(data, 'targetNoteId'))
+        && (!('status' in affected) || (data.status == 'running' || data.status == 'completed' || data.status == 'failed' || data.status == 'cancelled'))
+        && (!('currentStep' in affected) || isValidGenStepKey(data.currentStep))
+        && (!('steps' in affected) || isValidGenStepsMap(data.steps))
+        && (!('sourcesInputJson' in affected) || (data.sourcesInputJson is string && data.sourcesInputJson.size() <= 180000))
+        && (!('sourcesDigestText' in affected) || (data.sourcesDigestText is string && data.sourcesDigestText.size() <= 120000))
+        && (!('extractedTopics' in affected) || isValidTopicsList(data.extractedTopics))
+        && (!('partialContent' in affected) || (data.partialContent is string && data.partialContent.size() <= 250000))
+        && (!('suggestedTitle' in affected) || (data.suggestedTitle is string && data.suggestedTitle.size() <= 160))
+        && (!('providerUsed' in affected) || (data.providerUsed == '' || data.providerUsed == 'gemini' || data.providerUsed == 'openai'))
+        && (!('modelUsed' in affected) || hasOptString(data, 'modelUsed', 80))
+        && (!('hasAddedExplanations' in affected) || data.hasAddedExplanations is bool)
+        && (!('sourcesUsed' in affected) || isValidSourcesSummary(data.sourcesUsed))
+        && (!('errorStep' in affected) || (data.errorStep == '' || isValidGenStepKey(data.errorStep)))
+        && (!('errorMessage' in affected) || hasOptString(data, 'errorMessage', 1000))
+        && (!('readyUnread' in affected) || data.readyUnread is bool)
+        && (!('taskMode' in affected) || (data.taskMode == 'standard' || data.taskMode == 'lite'))
+        && (!('paidCallConsentGranted' in affected) || data.paidCallConsentGranted is bool);
+    }
+
     function isValidActivityEvent(data) {
       return data.keys().hasAll(['ownerId', 'workspaceId', 'action', 'entityType', 'entityTitle', 'createdAt'])
         && data.keys().hasOnly(['ownerId', 'workspaceId', 'action', 'entityType', 'entityId', 'entityTitle', 'createdAt'])
@@ -580,6 +912,7 @@ service cloud.firestore {
         && (data.entityType == 'workspace' || data.entityType == 'subject' || data.entityType == 'section'
             || data.entityType == 'chapter' || data.entityType == 'topic'
             || data.entityType == 'resource' || data.entityType == 'folder'
+            || data.entityType == 'studio_note' || data.entityType == 'ai_settings'
             || data.entityType == 'settings')
         && hasOptId(data, 'entityId')
         && data.entityTitle is string && data.entityTitle.size() <= 160
@@ -859,6 +1192,103 @@ service cloud.firestore {
         && isOwnedResourceAfter(incoming().resourceId);
       allow update: if false;
       allow delete: if isVerified() && isValidId(versionId) && existing().ownerId == request.auth.uid;
+    }
+
+    // Notes Studio Documents (Spec Section 8)
+    match /studioNotes/{noteId} {
+      allow get: if isValidId(noteId) && isSignedIn() && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isVerified()
+        && isValidId(noteId)
+        && isValidStudioNote(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isOwnedWorkspaceAfter(incoming().workspaceId)
+        && isOwnedSubjectAfter(incoming().subjectId);
+      allow update: if isVerified()
+        && isValidId(noteId)
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().workspaceId == existing().workspaceId
+        && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'subjectId', 'chapterId', 'title', 'notesType', 'status', 'content',
+          'language', 'templateId', 'design', 'sourcesSummary', 'aiProvider',
+          'aiModel', 'hasAddedExplanations', 'linkedResourceId', 'version',
+          'archived', 'lastOpenedAt', 'updatedAt'
+        ])
+        && areValidStudioNoteChanges(incoming(), incoming().diff(existing()).affectedKeys());
+      allow delete: if isVerified() && isValidId(noteId) && existing().ownerId == request.auth.uid;
+    }
+
+    // Notes Studio Version History (append-only snapshots; owner may delete on note delete)
+    match /studioNoteVersions/{versionId} {
+      allow get: if isValidId(versionId) && isSignedIn() && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isVerified()
+        && isValidId(versionId)
+        && isValidStudioNoteVersion(incoming())
+        && incoming().createdAt == request.time
+        && isOwnedWorkspaceAfter(incoming().workspaceId)
+        && isOwnedStudioNoteAfter(incoming().noteId);
+      allow update: if false;
+      allow delete: if isVerified() && isValidId(versionId) && existing().ownerId == request.auth.uid;
+    }
+
+    // Per-user AI Settings & Usage Tracking (no listing; no API keys stored)
+    match /userAiSettings/{userId} {
+      allow get: if isValidId(userId) && isSignedIn() && request.auth.uid == userId;
+      allow list: if false;
+      allow create: if isVerified()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUserAiSettings(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && incoming().ownerId == existing().ownerId
+        && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'preferredProvider', 'geminiModel', 'geminiLiteModel', 'openaiModel',
+          'paidCallConsentGranted', 'dailyRequestLimit', 'requestsToday',
+          'usageDate', 'totalRequests', 'lastTestedProvider', 'lastTestedAt',
+          'lastTestOk', 'updatedAt'
+        ])
+        && areValidUserAiSettingsChanges(incoming(), incoming().diff(existing()).affectedKeys());
+      allow delete: if isVerified() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    // Persistent Notes Studio AI Generation Jobs
+    match /studioGenerationJobs/{jobId} {
+      allow get: if isValidId(jobId) && isSignedIn() && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isVerified()
+        && isValidId(jobId)
+        && isValidStudioGenerationJob(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isOwnedWorkspaceAfter(incoming().workspaceId)
+        && isOwnedSubjectAfter(incoming().subjectId);
+      allow update: if isVerified()
+        && isValidId(jobId)
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().workspaceId == existing().workspaceId
+        && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'resultNoteId', 'targetNoteId', 'status', 'currentStep', 'steps',
+          'sourcesInputJson', 'sourcesDigestText', 'extractedTopics', 'partialContent',
+          'suggestedTitle', 'providerUsed', 'modelUsed', 'hasAddedExplanations',
+          'sourcesUsed', 'errorStep', 'errorMessage', 'readyUnread',
+          'taskMode', 'paidCallConsentGranted', 'updatedAt'
+        ])
+        && areValidStudioGenerationJobChanges(incoming(), incoming().diff(existing()).affectedKeys());
+      allow delete: if isVerified() && isValidId(jobId) && existing().ownerId == request.auth.uid;
     }
 
     // Activity Events (append-only log; owner may delete during cleanup)
