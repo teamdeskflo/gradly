@@ -1,0 +1,6 @@
+{
+  "name": "KMax",
+  "description": "Personal academic study management operating system for Class 10 board exam preparation — track subjects, syllabus chapters, independent checklists, notes availability, and real-time study progress.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

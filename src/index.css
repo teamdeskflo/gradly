@@ -1,0 +1,197 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-display: "Outfit", system-ui, -apple-system, sans-serif;
+  --font-sans: "Figtree", system-ui, -apple-system, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  /* Official Gradly 3-Color Brand Palette */
+  --color-gradly-cream: #F5F0E6;
+  --color-gradly-orange: #FF6A00;
+  --color-gradly-charcoal: #292723;
+}
+
+:root {
+  color-scheme: light;
+  --surface-canvas: #F5F0E6;
+  --surface-card: #FCF9F4;
+  --surface-subtle: #EAE2D3;
+  --border-hairline: #DDD4C3;
+  --ink-primary: #292723;
+  --ink-muted: #665F54;
+}
+
+.dark {
+  color-scheme: dark;
+  --surface-canvas: #10100E;
+  --surface-card: #191815;
+  --surface-subtle: #24221E;
+  --border-hairline: #2F2C27;
+  --ink-primary: #F5F0E6;
+  --ink-muted: #A9A193;
+}
+
+body {
+  font-family: var(--font-sans);
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 1.5;
+  background-color: var(--surface-canvas);
+  color: var(--ink-primary);
+  overflow-x: hidden;
+}
+
+h1, h2, h3, h4 {
+  font-family: var(--font-display);
+}
+
+.font-num,
+.tabular-nums,
+input[type="number"],
+input[type="date"],
+time {
+  font-variant-numeric: tabular-nums;
+}
+
+.font-num {
+  font-family: var(--font-display);
+  font-weight: 600;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(41, 39, 35, 0.22);
+  border-radius: 3px;
+}
+
+.dark ::-webkit-scrollbar-thumb {
+  background: rgba(245, 240, 230, 0.2);
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 106, 0, 0.55);
+}
+
+/* Interactive Home Greeting Hand Gestures */
+@keyframes gradlyWaveOnce {
+  0% { transform: rotate(0deg); }
+  14% { transform: rotate(16deg); }
+  28% { transform: rotate(-10deg); }
+  42% { transform: rotate(14deg); }
+  56% { transform: rotate(-6deg); }
+  70% { transform: rotate(10deg); }
+  100% { transform: rotate(0deg); }
+}
+
+@keyframes gradlyThumbsUp {
+  0% { transform: translateY(0) scale(1) rotate(0deg); }
+  28% { transform: translateY(-7px) scale(1.22) rotate(-10deg); }
+  55% { transform: translateY(1px) scale(0.95) rotate(4deg); }
+  78% { transform: translateY(-2px) scale(1.06) rotate(-2deg); }
+  100% { transform: translateY(0) scale(1) rotate(0deg); }
+}
+
+@keyframes gradlyClap {
+  0% { transform: scale(1) rotate(0deg); }
+  18% { transform: scale(1.18) rotate(-8deg); }
+  36% { transform: scale(0.92) rotate(4deg); }
+  56% { transform: scale(1.2) rotate(-6deg); }
+  76% { transform: scale(0.96) rotate(2deg); }
+  100% { transform: scale(1) rotate(0deg); }
+}
+
+@keyframes gradlyHighFive {
+  0% { transform: translateY(0) scale(1) rotate(0deg); }
+  30% { transform: translateY(-9px) scale(1.26) rotate(8deg); }
+  58% { transform: translateY(-3px) scale(1.08) rotate(-5deg); }
+  100% { transform: translateY(0) scale(1) rotate(0deg); }
+}
+
+@keyframes gradlyVictory {
+  0% { transform: rotate(0deg) scale(1); }
+  25% { transform: rotate(-14deg) scale(1.18) translateY(-4px); }
+  55% { transform: rotate(12deg) scale(1.14) translateY(-2px); }
+  80% { transform: rotate(-4deg) scale(1.04); }
+  100% { transform: rotate(0deg) scale(1); }
+}
+
+@keyframes gradlyFistBump {
+  0% { transform: scale(1) translateX(0); }
+  22% { transform: scale(0.86) translateX(-4px); }
+  48% { transform: scale(1.32) translateX(5px); }
+  72% { transform: scale(0.96) translateX(0); }
+  100% { transform: scale(1) translateX(0); }
+}
+
+@keyframes gradlyParticlePop {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) translate(0, 0) scale(0.4);
+  }
+  20% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) translate(var(--px, 0px), var(--py, -18px)) scale(1.1);
+  }
+}
+
+@keyframes gradlyBurstRing {
+  0% {
+    opacity: 0.7;
+    transform: translate(-50%, -50%) scale(0.55);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(1.75);
+  }
+}
+
+.gradly-hand-wave {
+  transform-origin: 70% 75%;
+  animation: gradlyWaveOnce 850ms cubic-bezier(0.36, 0.07, 0.19, 0.97) 1 both;
+}
+.gradly-hand-thumbsUp {
+  transform-origin: 50% 80%;
+  animation: gradlyThumbsUp 540ms cubic-bezier(0.22, 1.2, 0.36, 1) 1 both;
+}
+.gradly-hand-clap {
+  transform-origin: 50% 60%;
+  animation: gradlyClap 520ms ease-out 1 both;
+}
+.gradly-hand-highFive {
+  transform-origin: 50% 75%;
+  animation: gradlyHighFive 560ms cubic-bezier(0.22, 1.25, 0.36, 1) 1 both;
+}
+.gradly-hand-victory {
+  transform-origin: 50% 80%;
+  animation: gradlyVictory 580ms cubic-bezier(0.22, 1.15, 0.36, 1) 1 both;
+}
+.gradly-hand-fistBump {
+  transform-origin: 50% 50%;
+  animation: gradlyFistBump 480ms cubic-bezier(0.22, 1.25, 0.36, 1) 1 both;
+}
+.gradly-particle {
+  animation: gradlyParticlePop 540ms cubic-bezier(0.16, 1, 0.3, 1) 1 both;
+}
+.gradly-burst-ring {
+  animation: gradlyBurstRing 480ms cubic-bezier(0.16, 1, 0.3, 1) 1 both;
+}
+

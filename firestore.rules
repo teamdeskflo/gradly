@@ -1,0 +1,877 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 4.1: Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Hardened Global Helpers
+    // -------------------------------------------------------------------------
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.get('email_verified', false) == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_-]+$');
+    }
+
+    function isOptionalId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_-]*$');
+    }
+
+    function hasOptString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function hasOptBool(data, key) {
+      return !(key in data) || (data[key] is bool);
+    }
+
+    function hasOptId(data, key) {
+      return !(key in data) || isOptionalId(data[key]);
+    }
+
+    function isValidUrlOrEmpty(u) {
+      return u is string
+        && u.size() <= 2000
+        && (u == '' || u.matches('^https?://.*$'));
+    }
+
+    function isValidHexColor(c) {
+      return c is string && c.size() == 7 && c.matches('^#[0-9a-fA-F]{6}$');
+    }
+
+    function isValidTheme(t) {
+      return t is string && (t == 'light' || t == 'dark' || t == 'system');
+    }
+
+    function isValidDifficulty(d) {
+      return d == 'Easy' || d == 'Medium' || d == 'Hard';
+    }
+
+    function isValidPriority(p) {
+      return p == 'Low' || p == 'Normal' || p == 'High' || p == 'Critical';
+    }
+
+    function isValidChapterStatus(s) {
+      return s == 'Not started' || s == 'In progress' || s == 'Completed' || s == 'Needs review';
+    }
+
+    function isValidResourceType(t) {
+      return t == 'generated_notes'
+        || t == 'personal_notes'
+        || t == 'pdf'
+        || t == 'docx'
+        || t == 'text'
+        || t == 'image'
+        || t == 'textbook'
+        || t == 'question_bank'
+        || t == 'formula_sheet'
+        || t == 'past_paper'
+        || t == 'notebooklm'
+        || t == 'website'
+        || t == 'video'
+        || t == 'other';
+    }
+
+    function isValidSourceKind(k) {
+      return k == 'file' || k == 'link' || k == 'text';
+    }
+
+    function isSafeStrAt(arr, idx, maxItemLen) {
+      return arr.size() <= idx || (arr[idx] is string && arr[idx].size() <= maxItemLen);
+    }
+
+    function isSafeIdAt(arr, idx) {
+      return arr.size() <= idx || isValidId(arr[idx]);
+    }
+
+    function isValidStudyDays(arr) {
+      return arr is list
+        && arr.size() <= 7
+        && isSafeStrAt(arr, 0, 12)
+        && isSafeStrAt(arr, 1, 12)
+        && isSafeStrAt(arr, 2, 12)
+        && isSafeStrAt(arr, 3, 12)
+        && isSafeStrAt(arr, 4, 12)
+        && isSafeStrAt(arr, 5, 12)
+        && isSafeStrAt(arr, 6, 12);
+    }
+
+    function isValidTags(arr) {
+      return arr is list
+        && arr.size() <= 15
+        && isSafeStrAt(arr, 0, 60)
+        && isSafeStrAt(arr, 1, 60)
+        && isSafeStrAt(arr, 2, 60)
+        && isSafeStrAt(arr, 3, 60)
+        && isSafeStrAt(arr, 4, 60)
+        && isSafeStrAt(arr, 5, 60)
+        && isSafeStrAt(arr, 6, 60)
+        && isSafeStrAt(arr, 7, 60)
+        && isSafeStrAt(arr, 8, 60)
+        && isSafeStrAt(arr, 9, 60)
+        && isSafeStrAt(arr, 10, 60)
+        && isSafeStrAt(arr, 11, 60)
+        && isSafeStrAt(arr, 12, 60)
+        && isSafeStrAt(arr, 13, 60)
+        && isSafeStrAt(arr, 14, 60);
+    }
+
+    function isValidCategories(arr) {
+      return arr is list
+        && arr.size() <= 20
+        && isSafeStrAt(arr, 0, 60)
+        && isSafeStrAt(arr, 1, 60)
+        && isSafeStrAt(arr, 2, 60)
+        && isSafeStrAt(arr, 3, 60)
+        && isSafeStrAt(arr, 4, 60)
+        && isSafeStrAt(arr, 5, 60)
+        && isSafeStrAt(arr, 6, 60)
+        && isSafeStrAt(arr, 7, 60)
+        && isSafeStrAt(arr, 8, 60)
+        && isSafeStrAt(arr, 9, 60)
+        && isSafeStrAt(arr, 10, 60)
+        && isSafeStrAt(arr, 11, 60)
+        && isSafeStrAt(arr, 12, 60)
+        && isSafeStrAt(arr, 13, 60)
+        && isSafeStrAt(arr, 14, 60)
+        && isSafeStrAt(arr, 15, 60)
+        && isSafeStrAt(arr, 16, 60)
+        && isSafeStrAt(arr, 17, 60)
+        && isSafeStrAt(arr, 18, 60)
+        && isSafeStrAt(arr, 19, 60);
+    }
+
+    function isValidIdList15(arr) {
+      return arr is list
+        && arr.size() <= 15
+        && isSafeIdAt(arr, 0)
+        && isSafeIdAt(arr, 1)
+        && isSafeIdAt(arr, 2)
+        && isSafeIdAt(arr, 3)
+        && isSafeIdAt(arr, 4)
+        && isSafeIdAt(arr, 5)
+        && isSafeIdAt(arr, 6)
+        && isSafeIdAt(arr, 7)
+        && isSafeIdAt(arr, 8)
+        && isSafeIdAt(arr, 9)
+        && isSafeIdAt(arr, 10)
+        && isSafeIdAt(arr, 11)
+        && isSafeIdAt(arr, 12)
+        && isSafeIdAt(arr, 13)
+        && isSafeIdAt(arr, 14);
+    }
+
+    function milestoneKeys() {
+      return [
+        'started',
+        'textbookRead',
+        'conceptsUnderstood',
+        'classNotesReviewed',
+        'notesPrepared',
+        'textbookExercises',
+        'additionalQuestions',
+        'importantQuestions',
+        'diagramsPractised',
+        'chapterTestAttempted',
+        'mistakesReviewed',
+        'revision1',
+        'revision2',
+        'revision3'
+      ];
+    }
+
+    // Parent relational sync helpers (single getAfter lookup keeps batches well under the 20-lookup limit)
+    function isOwnedWorkspaceAfter(wsId) {
+      return isValidId(wsId)
+        && getAfter(/databases/$(database)/documents/workspaces/$(wsId)).data.ownerId == request.auth.uid;
+    }
+
+    function isOwnedSubjectAfter(subId) {
+      return isValidId(subId)
+        && getAfter(/databases/$(database)/documents/subjects/$(subId)).data.ownerId == request.auth.uid;
+    }
+
+    function isOwnedChapterAfter(chapId) {
+      return isValidId(chapId)
+        && getAfter(/databases/$(database)/documents/chapters/$(chapId)).data.ownerId == request.auth.uid;
+    }
+
+    function isOwnedResourceAfter(resId) {
+      return isValidId(resId)
+        && getAfter(/databases/$(database)/documents/resources/$(resId)).data.ownerId == request.auth.uid;
+    }
+
+    // -------------------------------------------------------------------------
+    // Entity Create Blueprints
+    // -------------------------------------------------------------------------
+    function isValidUser(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'photoURL', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
+        && data.displayName is string && data.displayName.size() <= 100
+        && hasOptString(data, 'photoURL', 500)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserSettings(data) {
+      return data.keys().hasAll(['ownerId', 'activeWorkspaceId', 'theme', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'activeWorkspaceId', 'theme', 'sidebarCollapsed', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isOptionalId(data.activeWorkspaceId)
+        && isValidTheme(data.theme)
+        && hasOptBool(data, 'sidebarCollapsed')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWorkspace(data) {
+      return data.keys().hasAll([
+          'ownerId', 'name', 'academicYear', 'grade', 'theme',
+          'setupCompleted', 'archived', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'name', 'studentName', 'academicYear', 'grade', 'board',
+          'examName', 'examDate', 'studyDays', 'dailyStudyHours',
+          'theme', 'setupCompleted', 'archived', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+        && hasOptString(data, 'studentName', 100)
+        && data.academicYear is string && data.academicYear.size() >= 1 && data.academicYear.size() <= 40
+        && data.grade is string && data.grade.size() >= 1 && data.grade.size() <= 60
+        && hasOptString(data, 'board', 100)
+        && hasOptString(data, 'examName', 100)
+        && hasOptString(data, 'examDate', 30)
+        && (!('studyDays' in data) || isValidStudyDays(data.studyDays))
+        && (!('dailyStudyHours' in data) || (data.dailyStudyHours is number && data.dailyStudyHours >= 0 && data.dailyStudyHours <= 24))
+        && isValidTheme(data.theme)
+        && data.setupCompleted is bool
+        && data.archived is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidChecklistLabels(labels) {
+      return labels is map
+        && labels.size() <= 14
+        && labels.keys().hasOnly(milestoneKeys())
+        && hasOptString(labels, 'started', 80)
+        && hasOptString(labels, 'textbookRead', 80)
+        && hasOptString(labels, 'conceptsUnderstood', 80)
+        && hasOptString(labels, 'classNotesReviewed', 80)
+        && hasOptString(labels, 'notesPrepared', 80)
+        && hasOptString(labels, 'textbookExercises', 80)
+        && hasOptString(labels, 'additionalQuestions', 80)
+        && hasOptString(labels, 'importantQuestions', 80)
+        && hasOptString(labels, 'diagramsPractised', 80)
+        && hasOptString(labels, 'chapterTestAttempted', 80)
+        && hasOptString(labels, 'mistakesReviewed', 80)
+        && hasOptString(labels, 'revision1', 80)
+        && hasOptString(labels, 'revision2', 80)
+        && hasOptString(labels, 'revision3', 80);
+    }
+
+    function isValidSubject(data) {
+      return data.keys().hasAll([
+          'ownerId', 'workspaceId', 'name', 'color', 'categories',
+          'enabledMilestones', 'order', 'enabled', 'archived', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'workspaceId', 'name', 'shortCode', 'color', 'categories',
+          'checklistLabels', 'enabledMilestones', 'order', 'enabled', 'archived',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isValidId(data.workspaceId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && hasOptString(data, 'shortCode', 12)
+        && isValidHexColor(data.color)
+        && isValidCategories(data.categories)
+        && (!('checklistLabels' in data) || isValidChecklistLabels(data.checklistLabels))
+        && data.enabledMilestones is list
+        && data.enabledMilestones.size() >= 1
+        && data.enabledMilestones.size() <= 14
+        && data.enabledMilestones.hasOnly(milestoneKeys())
+        && data.order is number && data.order >= 0 && data.order <= 10000
+        && data.enabled is bool
+        && data.archived is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSection(data) {
+      return data.keys().hasAll(['ownerId', 'workspaceId', 'subjectId', 'name', 'order', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'workspaceId', 'subjectId', 'name', 'description', 'order', 'archived', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isValidId(data.workspaceId)
+        && isValidId(data.subjectId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+        && hasOptString(data, 'description', 400)
+        && data.order is number && data.order >= 0 && data.order <= 10000
+        && hasOptBool(data, 'archived')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidChecklistMap(m) {
+      return m is map
+        && m.size() <= 14
+        && m.keys().hasOnly(milestoneKeys())
+        && hasOptBool(m, 'started')
+        && hasOptBool(m, 'textbookRead')
+        && hasOptBool(m, 'conceptsUnderstood')
+        && hasOptBool(m, 'classNotesReviewed')
+        && hasOptBool(m, 'notesPrepared')
+        && hasOptBool(m, 'textbookExercises')
+        && hasOptBool(m, 'additionalQuestions')
+        && hasOptBool(m, 'importantQuestions')
+        && hasOptBool(m, 'diagramsPractised')
+        && hasOptBool(m, 'chapterTestAttempted')
+        && hasOptBool(m, 'mistakesReviewed')
+        && hasOptBool(m, 'revision1')
+        && hasOptBool(m, 'revision2')
+        && hasOptBool(m, 'revision3');
+    }
+
+    function isValidChapter(data) {
+      return data.keys().hasAll([
+          'ownerId', 'workspaceId', 'subjectId', 'title', 'difficulty', 'priority',
+          'estimatedMinutes', 'actualMinutes', 'status', 'statusManualOverride',
+          'confidence', 'importance', 'tags', 'checklist',
+          'softCopyNotes', 'hardCopyNotes', 'order', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'workspaceId', 'subjectId', 'sectionId', 'category', 'number',
+          'title', 'description', 'difficulty', 'priority', 'estimatedMinutes',
+          'actualMinutes', 'targetDate', 'status', 'statusManualOverride',
+          'confidence', 'importance', 'personalNotes', 'tags', 'checklist',
+          'softCopyNotes', 'hardCopyNotes', 'textbookPdfAvailable',
+          'questionBankAvailable', 'handwrittenNotesAvailable',
+          'printableVersionAvailable', 'archived', 'order', 'lastOpenedAt',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isValidId(data.workspaceId)
+        && isValidId(data.subjectId)
+        && hasOptId(data, 'sectionId')
+        && hasOptString(data, 'category', 60)
+        && hasOptString(data, 'number', 20)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && hasOptString(data, 'description', 1000)
+        && isValidDifficulty(data.difficulty)
+        && isValidPriority(data.priority)
+        && data.estimatedMinutes is number && data.estimatedMinutes >= 0 && data.estimatedMinutes <= 10000
+        && data.actualMinutes is number && data.actualMinutes >= 0 && data.actualMinutes <= 100000
+        && hasOptString(data, 'targetDate', 30)
+        && isValidChapterStatus(data.status)
+        && data.statusManualOverride is bool
+        && data.confidence is number && data.confidence >= 0 && data.confidence <= 5
+        && data.importance is number && data.importance >= 1 && data.importance <= 5
+        && hasOptString(data, 'personalNotes', 8000)
+        && isValidTags(data.tags)
+        && isValidChecklistMap(data.checklist)
+        && data.softCopyNotes is bool
+        && data.hardCopyNotes is bool
+        && hasOptBool(data, 'textbookPdfAvailable')
+        && hasOptBool(data, 'questionBankAvailable')
+        && hasOptBool(data, 'handwrittenNotesAvailable')
+        && hasOptBool(data, 'printableVersionAvailable')
+        && hasOptBool(data, 'archived')
+        && data.order is number && data.order >= 0 && data.order <= 10000
+        && hasOptString(data, 'lastOpenedAt', 40)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validate only modified keys on chapter updates so untouched legacy fields
+    // on older documents can never break single-field checkbox/status actions.
+    function areValidChapterChanges(data, affected) {
+      return (!('sectionId' in affected) || hasOptId(data, 'sectionId'))
+        && (!('category' in affected) || hasOptString(data, 'category', 60))
+        && (!('number' in affected) || hasOptString(data, 'number', 20))
+        && (!('title' in affected) || (data.title is string && data.title.size() >= 1 && data.title.size() <= 160))
+        && (!('description' in affected) || hasOptString(data, 'description', 1000))
+        && (!('difficulty' in affected) || isValidDifficulty(data.difficulty))
+        && (!('priority' in affected) || isValidPriority(data.priority))
+        && (!('estimatedMinutes' in affected) || (data.estimatedMinutes is number && data.estimatedMinutes >= 0 && data.estimatedMinutes <= 10000))
+        && (!('actualMinutes' in affected) || (data.actualMinutes is number && data.actualMinutes >= 0 && data.actualMinutes <= 100000))
+        && (!('targetDate' in affected) || hasOptString(data, 'targetDate', 30))
+        && (!('status' in affected) || isValidChapterStatus(data.status))
+        && (!('statusManualOverride' in affected) || data.statusManualOverride is bool)
+        && (!('confidence' in affected) || (data.confidence is number && data.confidence >= 0 && data.confidence <= 5))
+        && (!('importance' in affected) || (data.importance is number && data.importance >= 1 && data.importance <= 5))
+        && (!('personalNotes' in affected) || hasOptString(data, 'personalNotes', 8000))
+        && (!('tags' in affected) || isValidTags(data.tags))
+        && (!('checklist' in affected) || isValidChecklistMap(data.checklist))
+        && (!('softCopyNotes' in affected) || data.softCopyNotes is bool)
+        && (!('hardCopyNotes' in affected) || data.hardCopyNotes is bool)
+        && (!('textbookPdfAvailable' in affected) || data.textbookPdfAvailable is bool)
+        && (!('questionBankAvailable' in affected) || data.questionBankAvailable is bool)
+        && (!('handwrittenNotesAvailable' in affected) || data.handwrittenNotesAvailable is bool)
+        && (!('printableVersionAvailable' in affected) || data.printableVersionAvailable is bool)
+        && (!('archived' in affected) || data.archived is bool)
+        && (!('order' in affected) || (data.order is number && data.order >= 0 && data.order <= 10000))
+        && (!('lastOpenedAt' in affected) || hasOptString(data, 'lastOpenedAt', 40));
+    }
+
+    function isValidTopic(data) {
+      return data.keys().hasAll([
+          'ownerId', 'workspaceId', 'subjectId', 'chapterId',
+          'title', 'completed', 'order', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'workspaceId', 'subjectId', 'chapterId',
+          'title', 'completed', 'archived', 'order', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isValidId(data.workspaceId)
+        && isValidId(data.subjectId)
+        && isValidId(data.chapterId)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.completed is bool
+        && hasOptBool(data, 'archived')
+        && data.order is number && data.order >= 0 && data.order <= 10000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidResourceFolder(data) {
+      return data.keys().hasAll(['ownerId', 'workspaceId', 'name', 'order', 'archived', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'workspaceId', 'subjectId', 'name', 'order', 'archived', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isValidId(data.workspaceId)
+        && hasOptId(data, 'subjectId')
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+        && data.order is number && data.order >= 0 && data.order <= 10000
+        && data.archived is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidResource(data) {
+      return data.keys().hasAll([
+          'ownerId', 'workspaceId', 'subjectId', 'title', 'resourceType',
+          'sourceKind', 'tags', 'softCopy', 'hardCopy', 'reviewed', 'printed',
+          'version', 'archived', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'workspaceId', 'subjectId', 'chapterId', 'topicId', 'folderId',
+          'additionalChapterIds', 'title', 'description', 'comments',
+          'resourceType', 'sourceKind', 'url', 'storagePath', 'fileName',
+          'mimeType', 'fileSizeBytes', 'contentText', 'tags',
+          'softCopy', 'hardCopy', 'reviewed', 'printed',
+          'version', 'archived', 'lastOpenedAt', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isValidId(data.workspaceId)
+        && isValidId(data.subjectId)
+        && hasOptId(data, 'chapterId')
+        && hasOptId(data, 'topicId')
+        && hasOptId(data, 'folderId')
+        && (!('additionalChapterIds' in data) || isValidIdList15(data.additionalChapterIds))
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && hasOptString(data, 'description', 2000)
+        && hasOptString(data, 'comments', 4000)
+        && isValidResourceType(data.resourceType)
+        && isValidSourceKind(data.sourceKind)
+        && (!('url' in data) || isValidUrlOrEmpty(data.url))
+        && hasOptString(data, 'storagePath', 500)
+        && hasOptString(data, 'fileName', 255)
+        && hasOptString(data, 'mimeType', 150)
+        && (!('fileSizeBytes' in data) || (data.fileSizeBytes is number && data.fileSizeBytes >= 0 && data.fileSizeBytes <= 104857600))
+        && hasOptString(data, 'contentText', 100000)
+        && isValidTags(data.tags)
+        && data.softCopy is bool
+        && data.hardCopy is bool
+        && data.reviewed is bool
+        && data.printed is bool
+        && data.version is number && data.version >= 1 && data.version <= 1000
+        && data.archived is bool
+        && hasOptString(data, 'lastOpenedAt', 40)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function areValidResourceChanges(data, affected) {
+      return (!('subjectId' in affected) || isValidId(data.subjectId))
+        && (!('chapterId' in affected) || hasOptId(data, 'chapterId'))
+        && (!('topicId' in affected) || hasOptId(data, 'topicId'))
+        && (!('folderId' in affected) || hasOptId(data, 'folderId'))
+        && (!('additionalChapterIds' in affected) || isValidIdList15(data.additionalChapterIds))
+        && (!('title' in affected) || (data.title is string && data.title.size() >= 1 && data.title.size() <= 160))
+        && (!('description' in affected) || hasOptString(data, 'description', 2000))
+        && (!('comments' in affected) || hasOptString(data, 'comments', 4000))
+        && (!('resourceType' in affected) || isValidResourceType(data.resourceType))
+        && (!('sourceKind' in affected) || isValidSourceKind(data.sourceKind))
+        && (!('url' in affected) || isValidUrlOrEmpty(data.url))
+        && (!('storagePath' in affected) || hasOptString(data, 'storagePath', 500))
+        && (!('fileName' in affected) || hasOptString(data, 'fileName', 255))
+        && (!('mimeType' in affected) || hasOptString(data, 'mimeType', 150))
+        && (!('fileSizeBytes' in affected) || (data.fileSizeBytes is number && data.fileSizeBytes >= 0 && data.fileSizeBytes <= 104857600))
+        && (!('contentText' in affected) || hasOptString(data, 'contentText', 100000))
+        && (!('tags' in affected) || isValidTags(data.tags))
+        && (!('softCopy' in affected) || data.softCopy is bool)
+        && (!('hardCopy' in affected) || data.hardCopy is bool)
+        && (!('reviewed' in affected) || data.reviewed is bool)
+        && (!('printed' in affected) || data.printed is bool)
+        && (!('version' in affected) || (data.version is number && data.version >= 1 && data.version <= 1000))
+        && (!('archived' in affected) || data.archived is bool)
+        && (!('lastOpenedAt' in affected) || hasOptString(data, 'lastOpenedAt', 40));
+    }
+
+    function isValidResourceVersion(data) {
+      return data.keys().hasAll(['ownerId', 'workspaceId', 'resourceId', 'version', 'title', 'createdAt'])
+        && data.keys().hasOnly([
+          'ownerId', 'workspaceId', 'resourceId', 'version', 'title',
+          'description', 'url', 'storagePath', 'fileName', 'mimeType',
+          'fileSizeBytes', 'contentText', 'note', 'createdAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isValidId(data.workspaceId)
+        && isValidId(data.resourceId)
+        && data.version is number && data.version >= 1 && data.version <= 1000
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && hasOptString(data, 'description', 2000)
+        && (!('url' in data) || isValidUrlOrEmpty(data.url))
+        && hasOptString(data, 'storagePath', 500)
+        && hasOptString(data, 'fileName', 255)
+        && hasOptString(data, 'mimeType', 150)
+        && (!('fileSizeBytes' in data) || (data.fileSizeBytes is number && data.fileSizeBytes >= 0 && data.fileSizeBytes <= 104857600))
+        && hasOptString(data, 'contentText', 100000)
+        && hasOptString(data, 'note', 300)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidActivityEvent(data) {
+      return data.keys().hasAll(['ownerId', 'workspaceId', 'action', 'entityType', 'entityTitle', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'workspaceId', 'action', 'entityType', 'entityId', 'entityTitle', 'createdAt'])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isValidId(data.workspaceId)
+        && data.action is string && data.action.size() >= 1 && data.action.size() <= 120
+        && (data.entityType == 'workspace' || data.entityType == 'subject' || data.entityType == 'section'
+            || data.entityType == 'chapter' || data.entityType == 'topic'
+            || data.entityType == 'resource' || data.entityType == 'folder'
+            || data.entityType == 'settings')
+        && hasOptId(data, 'entityId')
+        && data.entityTitle is string && data.entityTitle.size() <= 160
+        && data.createdAt is timestamp;
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection Rules
+    // -------------------------------------------------------------------------
+
+    // PII-isolated user profile: NO listing allowed
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isSignedIn() && request.auth.uid == userId;
+      allow list: if false;
+      allow create: if isVerified()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUser(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && incoming().uid == existing().uid
+        && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'displayName', 'photoURL', 'updatedAt'])
+        && (!('email' in incoming().diff(existing()).affectedKeys()) || (incoming().email is string && incoming().email.size() >= 3 && incoming().email.size() <= 254))
+        && (!('displayName' in incoming().diff(existing()).affectedKeys()) || (incoming().displayName is string && incoming().displayName.size() <= 100))
+        && (!('photoURL' in incoming().diff(existing()).affectedKeys()) || hasOptString(incoming(), 'photoURL', 500));
+      allow delete: if isVerified() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    // Per-user settings: NO listing allowed
+    match /userSettings/{userId} {
+      allow get: if isValidId(userId) && isSignedIn() && request.auth.uid == userId;
+      allow list: if false;
+      allow create: if isVerified()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUserSettings(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && incoming().ownerId == existing().ownerId
+        && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['activeWorkspaceId', 'theme', 'sidebarCollapsed', 'updatedAt'])
+        && (!('activeWorkspaceId' in incoming().diff(existing()).affectedKeys()) || isOptionalId(incoming().activeWorkspaceId))
+        && (!('theme' in incoming().diff(existing()).affectedKeys()) || isValidTheme(incoming().theme))
+        && (!('sidebarCollapsed' in incoming().diff(existing()).affectedKeys()) || incoming().sidebarCollapsed is bool);
+      allow delete: if isVerified() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    // Workspaces
+    match /workspaces/{workspaceId} {
+      allow get: if isValidId(workspaceId) && isSignedIn() && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isVerified()
+        && isValidId(workspaceId)
+        && isValidWorkspace(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(workspaceId)
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'studentName', 'academicYear', 'grade', 'board',
+          'examName', 'examDate', 'studyDays', 'dailyStudyHours',
+          'theme', 'setupCompleted', 'archived', 'updatedAt'
+        ])
+        && (!('name' in incoming().diff(existing()).affectedKeys()) || (incoming().name is string && incoming().name.size() >= 1 && incoming().name.size() <= 100))
+        && (!('studentName' in incoming().diff(existing()).affectedKeys()) || hasOptString(incoming(), 'studentName', 100))
+        && (!('academicYear' in incoming().diff(existing()).affectedKeys()) || (incoming().academicYear is string && incoming().academicYear.size() >= 1 && incoming().academicYear.size() <= 40))
+        && (!('grade' in incoming().diff(existing()).affectedKeys()) || (incoming().grade is string && incoming().grade.size() >= 1 && incoming().grade.size() <= 60))
+        && (!('board' in incoming().diff(existing()).affectedKeys()) || hasOptString(incoming(), 'board', 100))
+        && (!('examName' in incoming().diff(existing()).affectedKeys()) || hasOptString(incoming(), 'examName', 100))
+        && (!('examDate' in incoming().diff(existing()).affectedKeys()) || hasOptString(incoming(), 'examDate', 30))
+        && (!('studyDays' in incoming().diff(existing()).affectedKeys()) || isValidStudyDays(incoming().studyDays))
+        && (!('dailyStudyHours' in incoming().diff(existing()).affectedKeys()) || (incoming().dailyStudyHours is number && incoming().dailyStudyHours >= 0 && incoming().dailyStudyHours <= 24))
+        && (!('theme' in incoming().diff(existing()).affectedKeys()) || isValidTheme(incoming().theme))
+        && (!('setupCompleted' in incoming().diff(existing()).affectedKeys()) || incoming().setupCompleted is bool)
+        && (!('archived' in incoming().diff(existing()).affectedKeys()) || incoming().archived is bool);
+      allow delete: if isVerified() && isValidId(workspaceId) && existing().ownerId == request.auth.uid;
+    }
+
+    // Subjects
+    match /subjects/{subjectId} {
+      allow get: if isValidId(subjectId) && isSignedIn() && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isVerified()
+        && isValidId(subjectId)
+        && isValidSubject(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isOwnedWorkspaceAfter(incoming().workspaceId);
+      allow update: if isVerified()
+        && isValidId(subjectId)
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().workspaceId == existing().workspaceId
+        && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'shortCode', 'color', 'categories', 'checklistLabels',
+          'enabledMilestones', 'order', 'enabled', 'archived', 'updatedAt'
+        ])
+        && (!('name' in incoming().diff(existing()).affectedKeys()) || (incoming().name is string && incoming().name.size() >= 1 && incoming().name.size() <= 80))
+        && (!('shortCode' in incoming().diff(existing()).affectedKeys()) || hasOptString(incoming(), 'shortCode', 12))
+        && (!('color' in incoming().diff(existing()).affectedKeys()) || isValidHexColor(incoming().color))
+        && (!('categories' in incoming().diff(existing()).affectedKeys()) || isValidCategories(incoming().categories))
+        && (!('checklistLabels' in incoming().diff(existing()).affectedKeys()) || isValidChecklistLabels(incoming().checklistLabels))
+        && (!('enabledMilestones' in incoming().diff(existing()).affectedKeys()) || (incoming().enabledMilestones is list && incoming().enabledMilestones.size() >= 1 && incoming().enabledMilestones.size() <= 14 && incoming().enabledMilestones.hasOnly(milestoneKeys())))
+        && (!('order' in incoming().diff(existing()).affectedKeys()) || (incoming().order is number && incoming().order >= 0 && incoming().order <= 10000))
+        && (!('enabled' in incoming().diff(existing()).affectedKeys()) || incoming().enabled is bool)
+        && (!('archived' in incoming().diff(existing()).affectedKeys()) || incoming().archived is bool);
+      allow delete: if isVerified() && isValidId(subjectId) && existing().ownerId == request.auth.uid;
+    }
+
+    // Sections / Units under a Subject
+    match /sections/{sectionId} {
+      allow get: if isValidId(sectionId) && isSignedIn() && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isVerified()
+        && isValidId(sectionId)
+        && isValidSection(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isOwnedWorkspaceAfter(incoming().workspaceId)
+        && isOwnedSubjectAfter(incoming().subjectId);
+      allow update: if isVerified()
+        && isValidId(sectionId)
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().subjectId == existing().subjectId
+        && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'order', 'archived', 'updatedAt'])
+        && (!('name' in incoming().diff(existing()).affectedKeys()) || (incoming().name is string && incoming().name.size() >= 1 && incoming().name.size() <= 100))
+        && (!('description' in incoming().diff(existing()).affectedKeys()) || hasOptString(incoming(), 'description', 400))
+        && (!('order' in incoming().diff(existing()).affectedKeys()) || (incoming().order is number && incoming().order >= 0 && incoming().order <= 10000))
+        && (!('archived' in incoming().diff(existing()).affectedKeys()) || incoming().archived is bool);
+      allow delete: if isVerified() && isValidId(sectionId) && existing().ownerId == request.auth.uid;
+    }
+
+    // Chapters (partial-key validation on update prevents legacy-doc breakage)
+    match /chapters/{chapterId} {
+      allow get: if isValidId(chapterId) && isSignedIn() && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isVerified()
+        && isValidId(chapterId)
+        && isValidChapter(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isOwnedWorkspaceAfter(incoming().workspaceId)
+        && isOwnedSubjectAfter(incoming().subjectId);
+      allow update: if isVerified()
+        && isValidId(chapterId)
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().subjectId == existing().subjectId
+        && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'sectionId', 'category', 'number', 'title', 'description',
+          'difficulty', 'priority', 'estimatedMinutes', 'actualMinutes',
+          'targetDate', 'status', 'statusManualOverride', 'confidence',
+          'importance', 'personalNotes', 'tags', 'checklist',
+          'softCopyNotes', 'hardCopyNotes', 'textbookPdfAvailable',
+          'questionBankAvailable', 'handwrittenNotesAvailable',
+          'printableVersionAvailable', 'archived', 'order', 'lastOpenedAt',
+          'updatedAt'
+        ])
+        && areValidChapterChanges(incoming(), incoming().diff(existing()).affectedKeys());
+      allow delete: if isVerified() && isValidId(chapterId) && existing().ownerId == request.auth.uid;
+    }
+
+    // Topics / Subtopics inside a Chapter
+    match /topics/{topicId} {
+      allow get: if isValidId(topicId) && isSignedIn() && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isVerified()
+        && isValidId(topicId)
+        && isValidTopic(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isOwnedWorkspaceAfter(incoming().workspaceId)
+        && isOwnedSubjectAfter(incoming().subjectId)
+        && isOwnedChapterAfter(incoming().chapterId);
+      allow update: if isVerified()
+        && isValidId(topicId)
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().subjectId == existing().subjectId
+        && incoming().chapterId == existing().chapterId
+        && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'completed', 'archived', 'order', 'updatedAt'])
+        && (!('title' in incoming().diff(existing()).affectedKeys()) || (incoming().title is string && incoming().title.size() >= 1 && incoming().title.size() <= 160))
+        && (!('completed' in incoming().diff(existing()).affectedKeys()) || incoming().completed is bool)
+        && (!('archived' in incoming().diff(existing()).affectedKeys()) || incoming().archived is bool)
+        && (!('order' in incoming().diff(existing()).affectedKeys()) || (incoming().order is number && incoming().order >= 0 && incoming().order <= 10000));
+      allow delete: if isVerified() && isValidId(topicId) && existing().ownerId == request.auth.uid;
+    }
+
+    // Resource Folders (Spec Section 9)
+    match /resourceFolders/{folderId} {
+      allow get: if isValidId(folderId) && isSignedIn() && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isVerified()
+        && isValidId(folderId)
+        && isValidResourceFolder(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isOwnedWorkspaceAfter(incoming().workspaceId);
+      allow update: if isVerified()
+        && isValidId(folderId)
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().workspaceId == existing().workspaceId
+        && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['subjectId', 'name', 'order', 'archived', 'updatedAt'])
+        && (!('subjectId' in incoming().diff(existing()).affectedKeys()) || hasOptId(incoming(), 'subjectId'))
+        && (!('name' in incoming().diff(existing()).affectedKeys()) || (incoming().name is string && incoming().name.size() >= 1 && incoming().name.size() <= 100))
+        && (!('order' in incoming().diff(existing()).affectedKeys()) || (incoming().order is number && incoming().order >= 0 && incoming().order <= 10000))
+        && (!('archived' in incoming().diff(existing()).affectedKeys()) || incoming().archived is bool);
+      allow delete: if isVerified() && isValidId(folderId) && existing().ownerId == request.auth.uid;
+    }
+
+    // Resources & Notes Library (Spec Section 9)
+    match /resources/{resourceId} {
+      allow get: if isValidId(resourceId) && isSignedIn() && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isVerified()
+        && isValidId(resourceId)
+        && isValidResource(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isOwnedWorkspaceAfter(incoming().workspaceId)
+        && isOwnedSubjectAfter(incoming().subjectId);
+      allow update: if isVerified()
+        && isValidId(resourceId)
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().workspaceId == existing().workspaceId
+        && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'subjectId', 'chapterId', 'topicId', 'folderId', 'additionalChapterIds',
+          'title', 'description', 'comments', 'resourceType', 'sourceKind',
+          'url', 'storagePath', 'fileName', 'mimeType', 'fileSizeBytes',
+          'contentText', 'tags', 'softCopy', 'hardCopy', 'reviewed', 'printed',
+          'version', 'archived', 'lastOpenedAt', 'updatedAt'
+        ])
+        && areValidResourceChanges(incoming(), incoming().diff(existing()).affectedKeys());
+      allow delete: if isVerified() && isValidId(resourceId) && existing().ownerId == request.auth.uid;
+    }
+
+    // Resource Version History (append-only snapshots; owner may delete on resource delete)
+    match /resourceVersions/{versionId} {
+      allow get: if isValidId(versionId) && isSignedIn() && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isVerified()
+        && isValidId(versionId)
+        && isValidResourceVersion(incoming())
+        && incoming().createdAt == request.time
+        && isOwnedWorkspaceAfter(incoming().workspaceId)
+        && isOwnedResourceAfter(incoming().resourceId);
+      allow update: if false;
+      allow delete: if isVerified() && isValidId(versionId) && existing().ownerId == request.auth.uid;
+    }
+
+    // Activity Events (append-only log; owner may delete during cleanup)
+    match /activityEvents/{eventId} {
+      allow get: if isValidId(eventId) && isSignedIn() && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isVerified()
+        && isValidId(eventId)
+        && isValidActivityEvent(incoming())
+        && incoming().createdAt == request.time
+        && isOwnedWorkspaceAfter(incoming().workspaceId);
+      allow update: if false;
+      allow delete: if isVerified() && isValidId(eventId) && existing().ownerId == request.auth.uid;
+    }
+  }
+}

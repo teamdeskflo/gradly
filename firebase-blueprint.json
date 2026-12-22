@@ -1,0 +1,339 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "Private authenticated student profile. Restricted strictly to owner.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 254 },
+        "displayName": { "type": "string", "maxLength": 100 },
+        "photoURL": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "createdAt", "updatedAt"]
+    },
+    "UserSettings": {
+      "title": "UserSettings",
+      "description": "Per-user interface and active workspace preferences.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "activeWorkspaceId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]*$" },
+        "theme": { "type": "string", "enum": ["light", "dark", "system"] },
+        "sidebarCollapsed": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "activeWorkspaceId", "theme", "createdAt", "updatedAt"]
+    },
+    "Workspace": {
+      "title": "Workspace",
+      "description": "Academic workspace supporting multiple years, grades, or exam targets.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "studentName": { "type": "string", "maxLength": 100 },
+        "academicYear": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "grade": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "board": { "type": "string", "maxLength": 100 },
+        "examName": { "type": "string", "maxLength": 100 },
+        "examDate": { "type": "string", "maxLength": 30 },
+        "studyDays": { "type": "array", "description": "Preferred study weekday keys (max 7)." },
+        "dailyStudyHours": { "type": "number" },
+        "theme": { "type": "string", "enum": ["light", "dark", "system"] },
+        "setupCompleted": { "type": "boolean" },
+        "archived": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "academicYear", "grade", "theme", "setupCompleted", "archived", "createdAt", "updatedAt"]
+    },
+    "Subject": {
+      "title": "Subject",
+      "description": "Editable subject inside a workspace, with optional sub-subject categories and configurable checklist template.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "shortCode": { "type": "string", "maxLength": 12 },
+        "color": { "type": "string", "minLength": 4, "maxLength": 20, "pattern": "^#[0-9a-fA-F]{6}$" },
+        "categories": { "type": "array", "description": "Optional sub-subject categories (max 20)." },
+        "checklistLabels": { "type": "object", "description": "Editable labels for the 14 learning milestones." },
+        "enabledMilestones": { "type": "array", "description": "Keys of learning milestones counted in mastery % (max 14)." },
+        "order": { "type": "number" },
+        "enabled": { "type": "boolean" },
+        "archived": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "workspaceId", "name", "color", "categories", "enabledMilestones", "order", "enabled", "archived", "createdAt", "updatedAt"]
+    },
+    "Section": {
+      "title": "Section",
+      "description": "Optional unit, sub-subject, or section grouping chapters under a subject.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subjectId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "description": { "type": "string", "maxLength": 400 },
+        "order": { "type": "number" },
+        "archived": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "workspaceId", "subjectId", "name", "order", "createdAt", "updatedAt"]
+    },
+    "Chapter": {
+      "title": "Chapter",
+      "description": "Chapter record with independent 14-item learning mastery checklist and 6 separate notes-availability flags.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subjectId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sectionId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]*$" },
+        "category": { "type": "string", "maxLength": 60 },
+        "number": { "type": "string", "maxLength": 20 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "description": { "type": "string", "maxLength": 1000 },
+        "difficulty": { "type": "string", "enum": ["Easy", "Medium", "Hard"] },
+        "priority": { "type": "string", "enum": ["Low", "Normal", "High", "Critical"] },
+        "estimatedMinutes": { "type": "number" },
+        "actualMinutes": { "type": "number" },
+        "targetDate": { "type": "string", "maxLength": 30 },
+        "status": { "type": "string", "enum": ["Not started", "In progress", "Completed", "Needs review"] },
+        "statusManualOverride": { "type": "boolean" },
+        "confidence": { "type": "number" },
+        "importance": { "type": "number" },
+        "personalNotes": { "type": "string", "maxLength": 8000 },
+        "tags": { "type": "array", "description": "Max 15 short string tags." },
+        "checklist": { "type": "object", "description": "14 independent learning milestone booleans." },
+        "softCopyNotes": { "type": "boolean", "description": "Separate soft-copy notes availability (does NOT count as mastery)." },
+        "hardCopyNotes": { "type": "boolean", "description": "Separate hard-copy notes availability (does NOT count as mastery)." },
+        "textbookPdfAvailable": { "type": "boolean", "description": "Separate textbook PDF availability (does NOT count as mastery)." },
+        "questionBankAvailable": { "type": "boolean", "description": "Separate question bank availability (does NOT count as mastery)." },
+        "handwrittenNotesAvailable": { "type": "boolean", "description": "Separate handwritten notes availability (does NOT count as mastery)." },
+        "printableVersionAvailable": { "type": "boolean", "description": "Separate printable version availability (does NOT count as mastery)." },
+        "archived": { "type": "boolean" },
+        "order": { "type": "number" },
+        "lastOpenedAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "workspaceId",
+        "subjectId",
+        "title",
+        "difficulty",
+        "priority",
+        "estimatedMinutes",
+        "actualMinutes",
+        "status",
+        "statusManualOverride",
+        "confidence",
+        "importance",
+        "tags",
+        "checklist",
+        "softCopyNotes",
+        "hardCopyNotes",
+        "order",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Topic": {
+      "title": "Topic",
+      "description": "Subtopic checklist item inside a chapter.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subjectId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "chapterId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "completed": { "type": "boolean" },
+        "archived": { "type": "boolean" },
+        "order": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "workspaceId", "subjectId", "chapterId", "title", "completed", "order", "createdAt", "updatedAt"]
+    },
+    "ResourceFolder": {
+      "title": "ResourceFolder",
+      "description": "User-defined folder organizing Notes Library items within a workspace or subject.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subjectId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]*$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "order": { "type": "number" },
+        "archived": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "workspaceId", "name", "order", "archived", "createdAt", "updatedAt"]
+    },
+    "Resource": {
+      "title": "Resource",
+      "description": "Notes Library & Resource item linked to a subject, chapter(s), optional topic, and folder.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subjectId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "chapterId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]*$" },
+        "topicId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]*$" },
+        "folderId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]*$" },
+        "additionalChapterIds": { "type": "array", "description": "Extra chapter IDs this resource is attached to (max 15)." },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "description": { "type": "string", "maxLength": 2000 },
+        "comments": { "type": "string", "maxLength": 4000 },
+        "resourceType": {
+          "type": "string",
+          "enum": [
+            "generated_notes",
+            "personal_notes",
+            "pdf",
+            "docx",
+            "text",
+            "image",
+            "textbook",
+            "question_bank",
+            "formula_sheet",
+            "past_paper",
+            "notebooklm",
+            "website",
+            "video",
+            "other"
+          ]
+        },
+        "sourceKind": { "type": "string", "enum": ["file", "link", "text"] },
+        "url": { "type": "string", "maxLength": 2000 },
+        "storagePath": { "type": "string", "maxLength": 500 },
+        "fileName": { "type": "string", "maxLength": 255 },
+        "mimeType": { "type": "string", "maxLength": 150 },
+        "fileSizeBytes": { "type": "number" },
+        "contentText": { "type": "string", "maxLength": 100000 },
+        "tags": { "type": "array", "description": "Max 15 short string tags." },
+        "softCopy": { "type": "boolean" },
+        "hardCopy": { "type": "boolean" },
+        "reviewed": { "type": "boolean" },
+        "printed": { "type": "boolean" },
+        "version": { "type": "number" },
+        "archived": { "type": "boolean" },
+        "lastOpenedAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "workspaceId",
+        "subjectId",
+        "title",
+        "resourceType",
+        "sourceKind",
+        "tags",
+        "softCopy",
+        "hardCopy",
+        "reviewed",
+        "printed",
+        "version",
+        "archived",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ResourceVersion": {
+      "title": "ResourceVersion",
+      "description": "Immutable version snapshot preserved whenever a resource is updated as a new version.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "resourceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "version": { "type": "number" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "description": { "type": "string", "maxLength": 2000 },
+        "url": { "type": "string", "maxLength": 2000 },
+        "storagePath": { "type": "string", "maxLength": 500 },
+        "fileName": { "type": "string", "maxLength": 255 },
+        "mimeType": { "type": "string", "maxLength": 150 },
+        "fileSizeBytes": { "type": "number" },
+        "contentText": { "type": "string", "maxLength": 100000 },
+        "note": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "workspaceId", "resourceId", "version", "title", "createdAt"]
+    },
+    "ActivityEvent": {
+      "title": "ActivityEvent",
+      "description": "Immutable audit/activity entry generated by real student actions.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "action": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "entityType": { "type": "string", "enum": ["workspace", "subject", "section", "chapter", "topic", "resource", "folder", "settings"] },
+        "entityId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]*$" },
+        "entityTitle": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "workspaceId", "action", "entityType", "entityTitle", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "Private student profile record; strictly owner-readable only."
+    },
+    "/userSettings/{userId}": {
+      "schema": { "$ref": "#/entities/UserSettings" },
+      "description": "User UI preferences and active workspace pointer; strictly owner-readable only."
+    },
+    "/workspaces/{workspaceId}": {
+      "schema": { "$ref": "#/entities/Workspace" },
+      "description": "Academic workspaces owned by the signed-in user."
+    },
+    "/subjects/{subjectId}": {
+      "schema": { "$ref": "#/entities/Subject" },
+      "description": "Editable subjects linked to a workspace."
+    },
+    "/sections/{sectionId}": {
+      "schema": { "$ref": "#/entities/Section" },
+      "description": "Optional unit/section groupings under a subject."
+    },
+    "/chapters/{chapterId}": {
+      "schema": { "$ref": "#/entities/Chapter" },
+      "description": "Syllabus chapters with independent checklists and separate notes checkboxes."
+    },
+    "/topics/{topicId}": {
+      "schema": { "$ref": "#/entities/Topic" },
+      "description": "Subtopics belonging to a chapter."
+    },
+    "/resourceFolders/{folderId}": {
+      "schema": { "$ref": "#/entities/ResourceFolder" },
+      "description": "Custom folders organizing Notes Library resources."
+    },
+    "/resources/{resourceId}": {
+      "schema": { "$ref": "#/entities/Resource" },
+      "description": "Notes Library files, external links, and text documents linked to subjects and chapters."
+    },
+    "/resourceVersions/{versionId}": {
+      "schema": { "$ref": "#/entities/ResourceVersion" },
+      "description": "Immutable version history snapshots for resources."
+    },
+    "/activityEvents/{eventId}": {
+      "schema": { "$ref": "#/entities/ActivityEvent" },
+      "description": "Real user activity log entries."
+    }
+  }
+}

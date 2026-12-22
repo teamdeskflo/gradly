@@ -1,0 +1,825 @@
+import { useMemo } from 'react';
+import { ArrowRight, ArrowUpRight, BookOpen, Play, Plus } from 'lucide-react';
+import {
+  type ActivityEvent,
+  type Chapter,
+  type ResourceRecord,
+  type Subject,
+  type Workspace,
+} from '../types/kmax';
+import {
+  calculateChapterProgress,
+  calculateResourceStats,
+  calculateWorkspaceStats,
+  getDaysUntilDate,
+  getNotesAvailability,
+} from '../lib/calculations';
+import type { AppPageId, MetricPanelId, RouteQuery } from '../lib/router';
+import { GreetingHand } from './GreetingHand';
+
+interface HomeDashboardProps {
+  workspace: Workspace;
+  userDisplayName?: string;
+  subjects: Subject[];
+  chapters: Chapter[];
+  resources?: ResourceRecord[];
+  activities: ActivityEvent[];
+  onOpenPanel: (panel: MetricPanelId) => void;
+  onNavigateRoute: (page: AppPageId, query?: RouteQuery) => void;
+  onOpenQuickAdd: (tab?: 'chapter' | 'subject', subjectId?: string) => void;
+  onOpenChapter: (chapter: Chapter) => void;
+  onStartSession: (chapter: Chapter) => void;
+}
+
+export function HomeDashboard({
+  workspace,
+  userDisplayName,
+  subjects,
+  chapters,
+  resources = [],
+  activities,
+  onOpenPanel,
+  onNavigateRoute,
+  onOpenQuickAdd,
+  onOpenChapter,
+  onStartSession,
+}: HomeDashboardProps) {
+  const stats = useMemo(
+    () => calculateWorkspaceStats(subjects, chapters),
+    [subjects, chapters]
+  );
+  const resourceStats = useMemo(
+    () => calculateResourceStats(resources),
+    [resources]
+  );
+
+  const activeSubjects = useMemo(
+    () => subjects.filter((s) => s.enabled && !s.archived).sort((a, b) => a.order - b.order),
+    [subjects]
+  );
+
+  const subjectMap = useMemo(() => new Map(subjects.map((s) => [s.id, s])), [subjects]);
+
+  const recentlyOpened = useMemo(() => {
+    return chapters
+      .filter(
+        (c) =>
+          !c.archived &&
+          c.lastOpenedAt &&
+          subjectMap.get(c.subjectId)?.enabled &&
+          !subjectMap.get(c.subjectId)?.archived
+      )
+      .sort((a, b) => (b.lastOpenedAt ?? '').localeCompare(a.lastOpenedAt ?? ''))
+      .slice(0, 5);
+  }, [chapters, subjectMap]);
+
+  const weakOrReview = useMemo(() => {
+    return chapters
+      .filter((c) => {
+        const s = subjectMap.get(c.subjectId);
+        if (!s || !s.enabled || s.archived || c.archived) return false;
+        return c.status === 'Needs review' || (c.confidence > 0 && c.confidence <= 2);
+      })
+      .slice(0, 6);
+  }, [chapters, subjectMap]);
+
+  const totalReviewQueueCount = useMemo(() => {
+    return chapters.filter((c) => {
+      const s = subjectMap.get(c.subjectId);
+      if (!s || !s.enabled || s.archived || c.archived) return false;
+      return c.status === 'Needs review' || (c.confidence > 0 && c.confidence <= 2);
+    }).length;
+  }, [chapters, subjectMap]);
+
+  const daysUntilExam = getDaysUntilDate(workspace.examDate);
+  const fullGreetingName = (workspace.studentName || userDisplayName || '').trim();
+  const firstName = fullGreetingName ? fullGreetingName.split(/\s+/)[0] : '';
+
+  return (
+    <div className="space-y-6">
+      {/* Header row */}
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <div>
+          <h1 className="font-display text-[28px] font-bold leading-[1.2] tracking-[-0.02em] text-[#292723] dark:text-[#F5F0E6] inline-flex flex-wrap items-center gap-2">
+            <span>{firstName ? `Hello! ${firstName}` : 'Hello!'}</span>
+            <GreetingHand />
+          </h1>
+          <p className="text-[15px] text-[#665F54] dark:text-[#A9A193] mt-1">
+            <button
+              type="button"
+              onClick={() => onNavigateRoute('settings')}
+              className="hover:text-[#FF6A00] hover:underline transition-colors"
+            >
+              {workspace.grade}
+              {workspace.board ? ` · ${workspace.board}` : ''}
+              {workspace.academicYear ? ` · ${workspace.academicYear}` : ''}
+            </button>
+            {daysUntilExam !== null && workspace.examName && (
+              <>
+                {' · '}
+                <button
+                  type="button"
+                  onClick={() => onNavigateRoute('settings')}
+                  className="font-display tabular-nums font-semibold text-[#292723] dark:text-[#F5F0E6] hover:text-[#FF6A00] hover:underline transition-colors"
+                >
+                  {daysUntilExam > 0
+                    ? `${daysUntilExam}d to ${workspace.examName}`
+                    : daysUntilExam === 0
+                    ? `${workspace.examName} is today`
+                    : `${workspace.examName} passed`}
+                </button>
+              </>
+            )}
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => onOpenQuickAdd('chapter')}
+            className="inline-flex items-center gap-1.5 px-4 py-2.5 text-[15px] font-semibold text-[#292723] bg-[#FF6A00] hover:bg-[#e55f00] rounded-xl transition-colors whitespace-nowrap"
+          >
+            <Plus className="w-4 h-4 stroke-[2.5]" />
+            Add Chapter
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigateRoute('syllabus')}
+            className="inline-flex items-center gap-1.5 px-4 py-2.5 text-[15px] font-medium text-[#292723] dark:text-[#F5F0E6] bg-[#FCF9F4] dark:bg-[#191815] border border-[#DDD4C3] dark:border-[#2F2C27] hover:bg-[#EAE2D3] dark:hover:bg-[#24221E] rounded-xl transition-colors whitespace-nowrap"
+          >
+            Syllabus
+          </button>
+        </div>
+      </div>
+
+      {/* Primary Hero KPI Trio — exact 3-color blocks preserved */}
+      <section aria-label="Primary study metrics" className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        {/* Card 1: Overall Syllabus */}
+        <div className="bg-[#FF6A00] text-[#292723] rounded-2xl p-6 flex flex-col justify-between min-h-[144px] hover:bg-[#f26400] transition-colors group">
+          <button
+            type="button"
+            onClick={() => onOpenPanel({ kind: 'overall' })}
+            className="text-left w-full flex-1 flex flex-col justify-between focus:outline-none focus-visible:ring-2 focus-visible:ring-[#292723] rounded-lg"
+          >
+            <div className="flex items-center justify-between gap-2 w-full">
+              <span className="text-[13px] font-semibold">Overall Syllabus</span>
+              <ArrowUpRight className="w-4 h-4 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
+            </div>
+            <p className="font-display text-4xl font-bold tabular-nums tracking-tight mt-2">
+              {stats.overallProgress}%
+            </p>
+          </button>
+          <div className="text-[13px] font-medium text-[#292723]/85 mt-1 tabular-nums flex flex-wrap items-center gap-x-1.5">
+            <button
+              type="button"
+              onClick={() => onOpenPanel({ kind: 'subjects' })}
+              className="hover:underline focus:outline-none focus-visible:underline"
+            >
+              {stats.activeSubjectsCount} active subjects
+            </button>
+            <span aria-hidden="true">·</span>
+            <button
+              type="button"
+              onClick={() => onOpenPanel({ kind: 'allChapters' })}
+              className="hover:underline focus:outline-none focus-visible:underline"
+            >
+              {stats.totalChapters} chapters
+            </button>
+          </div>
+        </div>
+
+        {/* Card 2: Completed Chapters */}
+        <div className="bg-[#FCF9F4] dark:bg-[#F5F0E6] text-[#292723] border border-[#DDD4C3] dark:border-[#F5F0E6] rounded-2xl p-6 flex flex-col justify-between min-h-[144px] hover:opacity-95 transition-opacity group">
+          <button
+            type="button"
+            onClick={() => onOpenPanel({ kind: 'status', status: 'Completed' })}
+            className="text-left w-full flex-1 flex flex-col justify-between focus:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6A00] rounded-lg"
+          >
+            <div className="flex items-center justify-between gap-2 w-full">
+              <span className="text-[13px] font-semibold">Completed Chapters</span>
+              <ArrowUpRight className="w-4 h-4 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
+            </div>
+            <p className="font-display text-4xl font-bold tabular-nums tracking-tight mt-2">
+              {stats.completedChapters}
+            </p>
+          </button>
+          <div className="text-[13px] font-medium text-[#665F54] mt-1 tabular-nums">
+            <button
+              type="button"
+              onClick={() => onOpenPanel({ kind: 'allChapters' })}
+              className="hover:text-[#292723] hover:underline focus:outline-none focus-visible:underline"
+            >
+              of {stats.totalChapters} total chapters
+            </button>
+          </div>
+        </div>
+
+        {/* Card 3: In Progress */}
+        <div className="bg-[#292723] dark:bg-[#191815] text-[#F5F0E6] border border-[#292723] dark:border-[#2F2C27] rounded-2xl p-6 flex flex-col justify-between min-h-[144px] hover:border-[#FF6A00] transition-colors group">
+          <button
+            type="button"
+            onClick={() => onOpenPanel({ kind: 'status', status: 'In progress' })}
+            className="text-left w-full flex-1 flex flex-col justify-between focus:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6A00] rounded-lg"
+          >
+            <div className="flex items-center justify-between gap-2 w-full">
+              <span className="text-[13px] font-semibold">In Progress</span>
+              <ArrowUpRight className="w-4 h-4 text-[#FF6A00] transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
+            </div>
+            <p className="font-display text-4xl font-bold tabular-nums tracking-tight mt-2">
+              {stats.inProgressChapters}
+            </p>
+          </button>
+          <div className="text-[13px] font-medium text-[#A9A193] mt-1 tabular-nums">
+            <button
+              type="button"
+              onClick={() => onOpenPanel({ kind: 'status', status: 'Needs review' })}
+              className="hover:text-[#FF6A00] hover:underline focus:outline-none focus-visible:underline"
+            >
+              {stats.needsReviewChapters} flagged needs review
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {/* Secondary Notes & Status Row */}
+      <section aria-label="Notes and pending metrics" className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        {/* Not started */}
+        <div className="bg-[#FCF9F4] dark:bg-[#191815] border border-[#DDD4C3] dark:border-[#2F2C27] hover:border-[#FF6A00] rounded-2xl px-5 py-4 flex items-center justify-between transition-colors">
+          <button
+            type="button"
+            onClick={() => onOpenPanel({ kind: 'status', status: 'Not started' })}
+            className="text-left flex-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6A00] rounded-lg"
+          >
+            <p className="text-[13px] font-semibold text-[#292723] dark:text-[#F5F0E6]">Not started</p>
+            <p className="text-[13px] text-[#665F54] dark:text-[#A9A193] mt-0.5">Pending first session</p>
+          </button>
+          <button
+            type="button"
+            onClick={() => onOpenPanel({ kind: 'status', status: 'Not started' })}
+            aria-label={`${stats.notStartedChapters} not started chapters`}
+            className="font-display text-[28px] font-bold leading-none tabular-nums text-[#292723] dark:text-[#F5F0E6] hover:text-[#FF6A00] transition-colors pl-3"
+          >
+            {stats.notStartedChapters}
+          </button>
+        </div>
+
+        {/* Soft-copy notes */}
+        <div className="bg-[#FCF9F4] dark:bg-[#191815] border border-[#DDD4C3] dark:border-[#2F2C27] hover:border-[#FF6A00] rounded-2xl px-5 py-4 flex items-center justify-between transition-colors">
+          <div className="min-w-0">
+            <button
+              type="button"
+              onClick={() => onOpenPanel({ kind: 'notes', filter: 'soft' })}
+              className="text-left text-[13px] font-semibold text-[#292723] dark:text-[#F5F0E6] hover:text-[#FF6A00] block"
+            >
+              Soft-copy notes
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenPanel({ kind: 'notes', filter: 'both' })}
+              className="text-[13px] text-[#665F54] dark:text-[#A9A193] mt-0.5 tabular-nums hover:text-[#FF6A00] hover:underline block"
+            >
+              {stats.bothNotesCount} have both
+            </button>
+          </div>
+          <button
+            type="button"
+            onClick={() => onOpenPanel({ kind: 'notes', filter: 'soft' })}
+            aria-label={`${stats.softCopyCount} chapters with soft-copy notes`}
+            className="font-display text-[28px] font-bold leading-none tabular-nums text-[#292723] dark:text-[#F5F0E6] hover:text-[#FF6A00] transition-colors pl-3"
+          >
+            {stats.softCopyCount}
+          </button>
+        </div>
+
+        {/* Hard-copy notes */}
+        <div className="bg-[#FCF9F4] dark:bg-[#191815] border border-[#DDD4C3] dark:border-[#2F2C27] hover:border-[#FF6A00] rounded-2xl px-5 py-4 flex items-center justify-between transition-colors">
+          <div className="min-w-0">
+            <button
+              type="button"
+              onClick={() => onOpenPanel({ kind: 'notes', filter: 'hard' })}
+              className="text-left text-[13px] font-semibold text-[#292723] dark:text-[#F5F0E6] hover:text-[#FF6A00] block"
+            >
+              Hard-copy notes
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenPanel({ kind: 'notes', filter: 'missing' })}
+              className="text-[13px] text-[#665F54] dark:text-[#A9A193] mt-0.5 tabular-nums hover:text-[#FF6A00] hover:underline block"
+            >
+              {stats.missingNotesCount} missing both
+            </button>
+          </div>
+          <button
+            type="button"
+            onClick={() => onOpenPanel({ kind: 'notes', filter: 'hard' })}
+            aria-label={`${stats.hardCopyCount} chapters with hard-copy notes`}
+            className="font-display text-[28px] font-bold leading-none tabular-nums text-[#292723] dark:text-[#F5F0E6] hover:text-[#FF6A00] transition-colors pl-3"
+          >
+            {stats.hardCopyCount}
+          </button>
+        </div>
+      </section>
+
+      {/* Main 2-column grid */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+        <section className="xl:col-span-7 bg-[#FCF9F4] dark:bg-[#191815] border border-[#DDD4C3] dark:border-[#2F2C27] rounded-2xl p-6">
+          <div className="flex items-center justify-between gap-4 mb-4">
+            <div>
+              <h2 className="font-display text-[20px] font-semibold leading-[1.3] tracking-[-0.015em] text-[#292723] dark:text-[#F5F0E6]">
+                <button
+                  type="button"
+                  onClick={() => onOpenPanel({ kind: 'overall' })}
+                  className="hover:text-[#FF6A00] transition-colors text-left"
+                >
+                  Subject Progress
+                </button>
+              </h2>
+              <p className="text-[13px] text-[#665F54] dark:text-[#A9A193] mt-0.5">
+                Calculated from learning milestones only. Notes availability is shown separately.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => onNavigateRoute('subjects')}
+              className="text-[13px] font-semibold text-[#292723] dark:text-[#F5F0E6] hover:text-[#FF6A00] dark:hover:text-[#FF6A00] transition-colors whitespace-nowrap shrink-0"
+            >
+              Manage subjects
+            </button>
+          </div>
+
+          {activeSubjects.length === 0 ? (
+            <div className="py-10 text-center space-y-3">
+              <BookOpen className="w-6 h-6 text-[#FF6A00] mx-auto" />
+              <p className="text-[15px] text-[#665F54] dark:text-[#A9A193]">
+                No active subjects yet.
+              </p>
+              <button
+                type="button"
+                onClick={() => onOpenQuickAdd('subject')}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-[13px] font-semibold text-[#292723] bg-[#FF6A00] hover:bg-[#e55f00] rounded-xl"
+              >
+                Add first subject
+              </button>
+            </div>
+          ) : (
+            <div className="divide-y divide-[#DDD4C3]/70 dark:divide-[#2F2C27]">
+              {activeSubjects.map((subject) => {
+                const s = stats.subjectStats[subject.id];
+                return (
+                  <div
+                    key={subject.id}
+                    className="py-3.5 hover:bg-[#EAE2D3]/60 dark:hover:bg-[#24221E]/60 -mx-2 px-2 rounded-xl transition-colors"
+                  >
+                    <div className="flex items-center justify-between gap-4 mb-2">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span
+                          className="w-2.5 h-2.5 rounded-sm shrink-0"
+                          style={{ backgroundColor: subject.color }}
+                          aria-hidden="true"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => onOpenPanel({ kind: 'subject', subjectId: subject.id })}
+                          className="text-[15px] font-semibold text-[#292723] dark:text-[#F5F0E6] hover:text-[#FF6A00] truncate text-left"
+                        >
+                          {subject.name}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onOpenPanel({ kind: 'subject', subjectId: subject.id })}
+                          className="text-[13px] text-[#665F54] dark:text-[#A9A193] hover:text-[#FF6A00] hover:underline whitespace-nowrap hidden sm:inline tabular-nums"
+                        >
+                          {s.chapterCount} ch
+                        </button>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onOpenPanel({ kind: 'subject', subjectId: subject.id })}
+                        className="font-display text-[13px] tabular-nums font-bold text-[#292723] dark:text-[#F5F0E6] hover:text-[#FF6A00] shrink-0"
+                      >
+                        {s.averageProgress}%
+                      </button>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => onOpenPanel({ kind: 'subject', subjectId: subject.id })}
+                      aria-label={`Open ${subject.name} progress breakdown`}
+                      className="w-full h-2 bg-[#EAE2D3] dark:bg-[#24221E] rounded-full overflow-hidden mb-2 block"
+                    >
+                      <span
+                        className="h-full block rounded-full transition-all duration-300"
+                        style={{
+                          width: `${s.averageProgress}%`,
+                          backgroundColor: '#FF6A00',
+                        }}
+                      />
+                    </button>
+
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[13px] text-[#665F54] dark:text-[#A9A193] tabular-nums">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onOpenPanel({
+                            kind: 'subject',
+                            subjectId: subject.id,
+                            status: 'Completed',
+                          })
+                        }
+                        className="hover:text-[#FF6A00] hover:underline"
+                      >
+                        {s.completedCount} completed
+                      </button>
+                      <span aria-hidden="true">·</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onOpenPanel({
+                            kind: 'subject',
+                            subjectId: subject.id,
+                            status: 'In progress',
+                          })
+                        }
+                        className="hover:text-[#FF6A00] hover:underline"
+                      >
+                        {s.inProgressCount} in progress
+                      </button>
+                      <span aria-hidden="true">·</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onOpenPanel({
+                            kind: 'subject',
+                            subjectId: subject.id,
+                            notes: 'soft',
+                          })
+                        }
+                        className="hover:text-[#FF6A00] hover:underline"
+                      >
+                        Soft: {s.softCopyCount}/{s.chapterCount}
+                      </button>
+                      <span aria-hidden="true">·</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onOpenPanel({
+                            kind: 'subject',
+                            subjectId: subject.id,
+                            notes: 'hard',
+                          })
+                        }
+                        className="hover:text-[#FF6A00] hover:underline"
+                      >
+                        Hard: {s.hardCopyCount}/{s.chapterCount}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+
+        <div className="xl:col-span-5 space-y-5">
+          {/* Continue Studying */}
+          <section className="bg-[#FCF9F4] dark:bg-[#191815] border border-[#DDD4C3] dark:border-[#2F2C27] rounded-2xl p-6">
+            <div className="flex items-center justify-between gap-2 mb-3">
+              <h2 className="font-display text-[20px] font-semibold leading-[1.3] tracking-[-0.015em] text-[#292723] dark:text-[#F5F0E6]">
+                <button
+                  type="button"
+                  onClick={() => onOpenPanel({ kind: 'recent' })}
+                  className="hover:text-[#FF6A00] transition-colors text-left"
+                >
+                  Continue Studying
+                </button>
+              </h2>
+              <button
+                type="button"
+                onClick={() => onOpenPanel({ kind: 'recent' })}
+                className="text-[13px] font-semibold text-[#665F54] dark:text-[#A9A193] hover:text-[#FF6A00] transition-colors whitespace-nowrap"
+              >
+                View all
+              </button>
+            </div>
+
+            {recentlyOpened.length === 0 ? (
+              <div className="py-4 space-y-2.5">
+                <p className="text-[15px] text-[#665F54] dark:text-[#A9A193]">
+                  No chapters opened yet. Add your first chapter to start tracking milestones and notes.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => onOpenQuickAdd('chapter')}
+                  className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-[#FF6A00] hover:underline"
+                >
+                  Add a chapter <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            ) : (
+              <div className="divide-y divide-[#DDD4C3]/70 dark:divide-[#2F2C27]">
+                {recentlyOpened.map((ch) => {
+                  const subj = subjectMap.get(ch.subjectId);
+                  const prog = calculateChapterProgress(ch, subj);
+                  return (
+                    <div
+                      key={ch.id}
+                      className="py-2.5 flex items-center justify-between gap-3 hover:bg-[#EAE2D3]/60 dark:hover:bg-[#24221E]/60 -mx-2 px-2 rounded-xl transition-colors"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => onOpenChapter(ch)}
+                        className="min-w-0 flex-1 text-left"
+                      >
+                        <p className="text-[15px] font-semibold text-[#292723] dark:text-[#F5F0E6] hover:text-[#FF6A00] truncate">
+                          {ch.number ? `${ch.number}. ` : ''}
+                          {ch.title}
+                        </p>
+                        <p className="text-[13px] text-[#665F54] dark:text-[#A9A193] truncate mt-0.5">
+                          {subj?.name ?? 'Subject'} · {ch.status} · {getNotesAvailability(ch)}
+                        </p>
+                      </button>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => onOpenChapter(ch)}
+                          className="font-display text-[13px] tabular-nums font-bold text-[#292723] dark:text-[#F5F0E6] hover:text-[#FF6A00]"
+                        >
+                          {prog.percentage}%
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onStartSession(ch)}
+                          aria-label={`Start session for ${ch.title}`}
+                          className="p-1.5 rounded-lg text-[#FF6A00] hover:bg-[#FF6A00]/15 transition-colors"
+                        >
+                          <Play className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+
+          {/* Needs Review & Low Confidence */}
+          <section className="bg-[#FCF9F4] dark:bg-[#191815] border border-[#DDD4C3] dark:border-[#2F2C27] rounded-2xl p-6">
+            <div className="flex items-center justify-between gap-2 mb-3">
+              <h2 className="font-display text-[20px] font-semibold leading-[1.3] tracking-[-0.015em] text-[#292723] dark:text-[#F5F0E6]">
+                <button
+                  type="button"
+                  onClick={() => onOpenPanel({ kind: 'reviewQueue' })}
+                  className="hover:text-[#FF6A00] transition-colors text-left"
+                >
+                  Needs Review &amp; Low Confidence
+                </button>
+              </h2>
+              <button
+                type="button"
+                onClick={() => onOpenPanel({ kind: 'reviewQueue' })}
+                className="font-display text-[13px] font-bold tabular-nums text-[#FF6A00] hover:underline whitespace-nowrap shrink-0"
+              >
+                {totalReviewQueueCount} view all
+              </button>
+            </div>
+
+            {weakOrReview.length === 0 ? (
+              <div className="py-2 space-y-2">
+                <p className="text-[15px] text-[#665F54] dark:text-[#A9A193]">
+                  No chapters are currently flagged as needing review or rated 1–2 confidence.
+                </p>
+                <div className="flex flex-wrap items-center gap-3 text-[13px] font-semibold">
+                  <button
+                    type="button"
+                    onClick={() => onOpenPanel({ kind: 'status', status: 'Needs review' })}
+                    className="text-[#FF6A00] hover:underline"
+                  >
+                    Flagged ({stats.needsReviewChapters})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onOpenPanel({ kind: 'lowConfidence' })}
+                    className="text-[#FF6A00] hover:underline"
+                  >
+                    Low confidence ({stats.lowConfidenceCount})
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="divide-y divide-[#DDD4C3]/70 dark:divide-[#2F2C27]">
+                {weakOrReview.map((ch) => {
+                  const subj = subjectMap.get(ch.subjectId);
+                  return (
+                    <div
+                      key={ch.id}
+                      className="py-2.5 flex items-center justify-between gap-3 hover:bg-[#EAE2D3]/60 dark:hover:bg-[#24221E]/60 -mx-2 px-2 rounded-xl transition-colors"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <button
+                          type="button"
+                          onClick={() => onOpenChapter(ch)}
+                          className="text-[15px] font-semibold text-[#292723] dark:text-[#F5F0E6] hover:text-[#FF6A00] truncate block text-left max-w-full"
+                        >
+                          {ch.title}
+                        </button>
+                        <div className="flex flex-wrap items-center gap-x-1.5 text-[13px] text-[#665F54] dark:text-[#A9A193] mt-0.5 tabular-nums">
+                          {subj && (
+                            <button
+                              type="button"
+                              onClick={() => onOpenPanel({ kind: 'subject', subjectId: subj.id })}
+                              className="hover:text-[#FF6A00] hover:underline"
+                            >
+                              {subj.name}
+                            </button>
+                          )}
+                          <span>·</span>
+                          <button
+                            type="button"
+                            onClick={() => onOpenPanel({ kind: 'status', status: ch.status })}
+                            className="hover:text-[#FF6A00] hover:underline"
+                          >
+                            {ch.status}
+                          </button>
+                          {ch.confidence > 0 && (
+                            <>
+                              <span>·</span>
+                              <button
+                                type="button"
+                                onClick={() => onOpenPanel({ kind: 'lowConfidence' })}
+                                className="hover:text-[#FF6A00] hover:underline"
+                              >
+                                Confidence {ch.confidence}/5
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onStartSession(ch)}
+                        aria-label={`Start session for ${ch.title}`}
+                        className="p-1.5 rounded-lg text-[#FF6A00] hover:bg-[#FF6A00]/15 shrink-0"
+                      >
+                        <Play className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+
+          {/* Recent Activity */}
+          <section className="bg-[#FCF9F4] dark:bg-[#191815] border border-[#DDD4C3] dark:border-[#2F2C27] rounded-2xl p-6">
+            <div className="flex items-center justify-between gap-2 mb-3">
+              <h2 className="font-display text-[20px] font-semibold leading-[1.3] tracking-[-0.015em] text-[#292723] dark:text-[#F5F0E6]">
+                <button
+                  type="button"
+                  onClick={() => onOpenPanel({ kind: 'activity' })}
+                  className="hover:text-[#FF6A00] transition-colors text-left"
+                >
+                  Recent Activity
+                </button>
+              </h2>
+              <button
+                type="button"
+                onClick={() => onOpenPanel({ kind: 'activity' })}
+                className="text-[13px] font-semibold text-[#665F54] dark:text-[#A9A193] hover:text-[#FF6A00] transition-colors whitespace-nowrap"
+              >
+                View all
+              </button>
+            </div>
+
+            {activities.length === 0 ? (
+              <div className="py-2 space-y-2">
+                <p className="text-[15px] text-[#665F54] dark:text-[#A9A193]">
+                  Your actions (adding subjects, chapters, and updates) will appear here.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => onOpenQuickAdd('chapter')}
+                  className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-[#FF6A00] hover:underline"
+                >
+                  Add a chapter <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            ) : (
+              <ul className="divide-y divide-[#DDD4C3]/70 dark:divide-[#2F2C27]">
+                {activities.slice(0, 8).map((ev) => {
+                  const targetChapter =
+                    ev.entityType === 'chapter' && ev.entityId
+                      ? chapters.find((c) => c.id === ev.entityId)
+                      : undefined;
+                  const targetSubject =
+                    ev.entityType === 'subject' && ev.entityId
+                      ? subjects.find((s) => s.id === ev.entityId)
+                      : undefined;
+                  return (
+                    <li key={ev.id}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (targetChapter) onOpenChapter(targetChapter);
+                          else if (targetSubject)
+                            onOpenPanel({ kind: 'subject', subjectId: targetSubject.id });
+                          else if (ev.entityType === 'workspace') onNavigateRoute('settings');
+                          else onOpenPanel({ kind: 'activity' });
+                        }}
+                        className="w-full py-2 text-[13px] text-[#665F54] dark:text-[#A9A193] hover:text-[#FF6A00] flex items-baseline justify-between gap-3 text-left transition-colors"
+                      >
+                        <span className="truncate">
+                          <span className="text-[#292723] dark:text-[#F5F0E6] font-semibold">
+                            {ev.action}
+                          </span>
+                          {ev.entityTitle ? ` · ${ev.entityTitle}` : ''}
+                        </span>
+                        <span className="font-display text-[13px] tabular-nums shrink-0">
+                          {ev.createdAt?.toDate
+                            ? ev.createdAt.toDate().toLocaleDateString(undefined, {
+                                month: 'short',
+                                day: 'numeric',
+                              })
+                            : 'Just now'}
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </section>
+        </div>
+      </div>
+
+      {/* Live Notes Library & Resources Strip */}
+      <section
+        aria-label="Notes library summary"
+        className="bg-[#FCF9F4] dark:bg-[#191815] border border-[#DDD4C3] dark:border-[#2F2C27] rounded-2xl p-6 space-y-4"
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <h2 className="font-display text-[20px] font-semibold leading-[1.3] tracking-[-0.015em] text-[#292723] dark:text-[#F5F0E6]">
+              Notes Library &amp; Resources
+            </h2>
+            <p className="text-[13px] text-[#665F54] dark:text-[#A9A193] mt-0.5">
+              Live count of files, external links, and written notes linked across your chapters.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => onNavigateRoute('notes', { tab: 'library' })}
+            className="inline-flex items-center gap-1 text-[13px] font-semibold text-[#FF6A00] hover:underline whitespace-nowrap shrink-0"
+          >
+            Open library <ArrowRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+          {(
+            [
+              { label: 'Total items', value: resourceStats.total, availability: 'all' },
+              { label: 'Soft-copy', value: resourceStats.softCopyCount, availability: 'soft' },
+              { label: 'Hard-copy', value: resourceStats.hardCopyCount, availability: 'hard' },
+              { label: 'Reviewed', value: resourceStats.reviewedCount, availability: 'reviewed' },
+              { label: 'Printed', value: resourceStats.printedCount, availability: 'printed' },
+              { label: 'Linked chapters', value: resourceStats.linkedChaptersCount, availability: 'all' },
+            ] as const
+          ).map((item) => (
+            <button
+              key={item.label}
+              type="button"
+              onClick={() =>
+                onNavigateRoute('notes', {
+                  tab: 'library',
+                  availability: item.availability,
+                })
+              }
+              className="text-left rounded-xl px-4 py-3 bg-[#F5F0E6] dark:bg-[#10100E] border border-[#DDD4C3] dark:border-[#2F2C27] hover:border-[#FF6A00] transition-colors"
+            >
+              <p className="text-[12px] font-medium text-[#665F54] dark:text-[#A9A193] truncate">
+                {item.label}
+              </p>
+              <p className="font-display text-[24px] font-bold leading-none tabular-nums text-[#292723] dark:text-[#F5F0E6] mt-1.5">
+                {item.value}
+              </p>
+            </button>
+          ))}
+        </div>
+      </section>
+
+      <section className="bg-[#FCF9F4] dark:bg-[#191815] border border-[#DDD4C3] dark:border-[#2F2C27] rounded-2xl px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <p className="text-[13px] text-[#665F54] dark:text-[#A9A193] leading-relaxed">
+          <span className="font-semibold text-[#292723] dark:text-[#F5F0E6]">Gradly Active Modules:</span>{' '}
+          Workspaces, Subjects &amp; Subject Workspaces (8 tabs), Syllabus &amp; Chapters with 14-item checklists and CSV import, Notes Library &amp; Resources (folders, tags, links, inline notes, versioning, print &amp; export). Planner, spaced-repetition revision, tests, and analytics arrive in upcoming parts.
+        </p>
+        <button
+          type="button"
+          onClick={() => onNavigateRoute('notes', { tab: 'matrix' })}
+          className="text-[13px] font-semibold text-[#FF6A00] hover:underline whitespace-nowrap shrink-0"
+        >
+          View readiness matrix
+        </button>
+      </section>
+    </div>
+  );
+}
