@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   Archive,
   ArchiveRestore,
   ArrowDown,
@@ -9,12 +10,14 @@ import {
   CheckSquare,
   ExternalLink,
   FileText,
+  HelpCircle,
   Pencil,
   PenTool,
   Play,
   Plus,
   RotateCcw,
   Sparkles,
+  Target,
   Timer,
   Trash2,
   X,
@@ -47,6 +50,8 @@ import type {
   StudyTaskRecord,
 } from '../types/planning';
 import type { RevisionItemRecord } from '../types/revision';
+import type { MistakeRecord, QuestionRecord, TestRecord } from '../types/assessment';
+import { getMistakeCategoryLabel } from '../lib/assessmentMath';
 import { computeRevisionPriority, formatIntervalsSummary } from '../lib/revisionMath';
 import { formatShortDate, getLocalDateKey } from '../lib/planningMath';
 import {
@@ -148,6 +153,12 @@ interface ChapterDetailDrawerProps {
   onOpenSessionsForChapter?: (chapter: Chapter) => void;
   onAddChapterToRevision?: (chapter: Chapter) => Promise<void>;
   onOpenRevisionForChapter?: (chapter: Chapter, revisionId?: string) => void;
+  questions?: QuestionRecord[];
+  mistakes?: MistakeRecord[];
+  testRecords?: TestRecord[];
+  onOpenQuestionsForChapter?: (chapter: Chapter, questionId?: string) => void;
+  onOpenMistakesForChapter?: (chapter: Chapter, mistakeId?: string) => void;
+  onOpenTestsForChapter?: (chapter: Chapter, testId?: string) => void;
 }
 
 const GROUPS = ['Learning', 'Practice', 'Assessment', 'Revision'] as const;
@@ -190,6 +201,12 @@ export function ChapterDetailDrawer({
   onOpenSessionsForChapter,
   onAddChapterToRevision,
   onOpenRevisionForChapter,
+  questions = [],
+  mistakes = [],
+  testRecords = [],
+  onOpenQuestionsForChapter,
+  onOpenMistakesForChapter,
+  onOpenTestsForChapter,
 }: ChapterDetailDrawerProps) {
   const [title, setTitle] = useState('');
   const [number, setNumber] = useState('');
@@ -1197,6 +1214,96 @@ export function ChapterDetailDrawer({
                   )}
                 </div>
               )}
+
+              {(onOpenQuestionsForChapter || onOpenMistakesForChapter || onOpenTestsForChapter) && (() => {
+                const chQuestions = questions.filter((q) => !q.archived && q.chapterId === chapter.id);
+                const chMistakes = mistakes.filter((m) => !m.archived && m.chapterId === chapter.id);
+                const chTests = testRecords.filter((t) => !t.archived && t.chapterIds.includes(chapter.id));
+                return (
+                  <div className="rounded-xl border border-[#DDD4C3] dark:border-[#2F2C27] bg-[#F5F0E6]/60 dark:bg-[#10100E]/60 p-3.5 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[12px]">
+                      <p className="font-semibold uppercase tracking-wider text-[#665F54] dark:text-[#A9A193]">
+                        Practice &amp; Assessment
+                      </p>
+                      <div className="flex flex-wrap items-center gap-3 font-semibold text-[#FF6A00]">
+                        {onOpenQuestionsForChapter && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              requestClose();
+                              onOpenQuestionsForChapter(chapter);
+                            }}
+                            className="inline-flex items-center gap-1 hover:underline tabular-nums"
+                          >
+                            <HelpCircle className="w-3.5 h-3.5" />
+                            {chQuestions.length} Qs
+                          </button>
+                        )}
+                        {onOpenMistakesForChapter && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              requestClose();
+                              onOpenMistakesForChapter(chapter);
+                            }}
+                            className="inline-flex items-center gap-1 hover:underline tabular-nums"
+                          >
+                            <AlertTriangle className="w-3.5 h-3.5" />
+                            {chMistakes.length} mistakes
+                          </button>
+                        )}
+                        {onOpenTestsForChapter && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              requestClose();
+                              onOpenTestsForChapter(chapter);
+                            }}
+                            className="inline-flex items-center gap-1 hover:underline tabular-nums"
+                          >
+                            <Target className="w-3.5 h-3.5" />
+                            {chTests.length} tests
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    {(chQuestions.length > 0 || chMistakes.length > 0 || chTests.length > 0) && (
+                      <div className="space-y-1.5 text-[12px]">
+                        {chMistakes.slice(0, 2).map((m) => (
+                          <button
+                            key={m.id}
+                            type="button"
+                            onClick={() => {
+                              requestClose();
+                              onOpenMistakesForChapter?.(chapter, m.id);
+                            }}
+                            className="w-full text-left flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-[#FCF9F4] dark:bg-[#191815] border border-[#DDD4C3]/70 dark:border-[#2F2C27] hover:border-[#FF6A00]"
+                          >
+                            <span className="truncate font-medium">Mistake: {m.title}</span>
+                            <span className="text-[#665F54] dark:text-[#A9A193] shrink-0">{getMistakeCategoryLabel(m.category)}</span>
+                          </button>
+                        ))}
+                        {chTests.slice(0, 2).map((t) => (
+                          <button
+                            key={t.id}
+                            type="button"
+                            onClick={() => {
+                              requestClose();
+                              onOpenTestsForChapter?.(chapter, t.id);
+                            }}
+                            className="w-full text-left flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-[#FCF9F4] dark:bg-[#191815] border border-[#DDD4C3]/70 dark:border-[#2F2C27] hover:border-[#FF6A00]"
+                          >
+                            <span className="truncate font-medium">Test: {t.name}</span>
+                            <span className="text-[#FF6A00] font-semibold tabular-nums shrink-0">
+                              {t.percentage !== null ? `${t.percentage}%` : t.date}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
             </section>
           )}
 

@@ -256,14 +256,23 @@ service cloud.firestore {
         && getAfter(/databases/$(database)/documents/progressInvites/$(code)).data.usedByUid == request.auth.uid;
     }
 
+    function isValidHomeLayout(h) {
+      return h is map
+        && h.size() <= 2
+        && h.keys().hasOnly(['order', 'hidden'])
+        && (!('order' in h) || (h.order is list && h.order.size() <= 20))
+        && (!('hidden' in h) || (h.hidden is list && h.hidden.size() <= 20));
+    }
+
     function isValidUserSettings(data) {
       return data.keys().hasAll(['ownerId', 'activeWorkspaceId', 'theme', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['ownerId', 'activeWorkspaceId', 'theme', 'sidebarCollapsed', 'accountRole', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'activeWorkspaceId', 'theme', 'sidebarCollapsed', 'accountRole', 'homeLayout', 'createdAt', 'updatedAt'])
         && data.ownerId == request.auth.uid
         && isOptionalId(data.activeWorkspaceId)
         && isValidTheme(data.theme)
         && (!('sidebarCollapsed' in data) || data.sidebarCollapsed is bool)
         && (!('accountRole' in data) || isValidAccountRole(data.accountRole))
+        && (!('homeLayout' in data) || isValidHomeLayout(data.homeLayout))
         && data.createdAt == request.time
         && data.updatedAt == request.time;
     }
@@ -742,7 +751,8 @@ service cloud.firestore {
           'workspace', 'subject', 'section', 'chapter', 'topic',
           'resource', 'folder', 'studio_note', 'ai_settings', 'ai_assistant', 'settings',
           'task', 'schedule_event', 'study_session', 'daily_review',
-          'revision_item', 'revision_log', 'revision_settings'
+          'revision_item', 'revision_log', 'revision_settings',
+          'question', 'collection', 'quiz_attempt', 'mistake', 'test'
         ]
         && (!('entityId' in data) || isOptionalId(data.entityId))
         && data.entityTitle is string && data.entityTitle.size() <= 160
@@ -971,6 +981,181 @@ service cloud.firestore {
         && data.createdAt == request.time;
     }
 
+    function isValidQuestionCollection(data) {
+      return data.keys().hasAll([
+          'ownerId', 'workspaceId', 'subjectId', 'title', 'description',
+          'color', 'order', 'archived', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'workspaceId', 'subjectId', 'title', 'description',
+          'color', 'order', 'archived', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId == request.auth.uid
+        && isOwnedWorkspace(data.workspaceId)
+        && isOptionalId(data.subjectId)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 100
+        && data.description is string && data.description.size() <= 400
+        && isValidHexColor(data.color)
+        && data.order is number && data.order >= 0 && data.order <= 10000
+        && data.archived is bool
+        && data.createdAt == request.time
+        && data.updatedAt == request.time;
+    }
+
+    function isValidQuestion(data) {
+      return data.keys().hasAll([
+          'ownerId', 'workspaceId', 'subjectId', 'chapterId', 'topicId', 'collectionId',
+          'questionText', 'questionType', 'options', 'correctOptionIndex', 'answerText',
+          'marks', 'difficulty', 'source', 'year', 'tags', 'attachmentUrl', 'attachmentName',
+          'markedForLater', 'attemptCount', 'correctCount', 'incorrectCount', 'lastResult',
+          'lastAttemptedAt', 'nextReattemptDate', 'archived', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'workspaceId', 'subjectId', 'chapterId', 'topicId', 'collectionId',
+          'questionText', 'questionType', 'options', 'correctOptionIndex', 'answerText',
+          'marks', 'difficulty', 'source', 'year', 'tags', 'attachmentUrl', 'attachmentName',
+          'markedForLater', 'attemptCount', 'correctCount', 'incorrectCount', 'lastResult',
+          'lastAttemptedAt', 'nextReattemptDate', 'archived', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId == request.auth.uid
+        && isOwnedWorkspace(data.workspaceId)
+        && isOptionalId(data.subjectId)
+        && isOptionalId(data.chapterId)
+        && isOptionalId(data.topicId)
+        && isOptionalId(data.collectionId)
+        && data.questionText is string && data.questionText.size() >= 1 && data.questionText.size() <= 4000
+        && data.questionType in ['mcq', 'short', 'long', 'numerical', 'assertion_reason', 'true_false', 'other']
+        && data.options is list && data.options.size() <= 6
+        && (data.correctOptionIndex == null || (data.correctOptionIndex is number && data.correctOptionIndex >= 0 && data.correctOptionIndex <= 5))
+        && data.answerText is string && data.answerText.size() <= 4000
+        && data.marks is number && data.marks >= 0 && data.marks <= 100
+        && isValidDifficulty(data.difficulty)
+        && data.source is string && data.source.size() <= 120
+        && data.year is string && data.year.size() <= 20
+        && data.tags is list && data.tags.size() <= 15
+        && isValidUrlOrEmpty(data.attachmentUrl)
+        && data.attachmentName is string && data.attachmentName.size() <= 160
+        && data.markedForLater is bool
+        && data.attemptCount is number && data.attemptCount >= 0 && data.attemptCount <= 100000
+        && data.correctCount is number && data.correctCount >= 0 && data.correctCount <= 100000
+        && data.incorrectCount is number && data.incorrectCount >= 0 && data.incorrectCount <= 100000
+        && data.lastResult in ['', 'correct', 'partial', 'incorrect']
+        && data.lastAttemptedAt is string && data.lastAttemptedAt.size() <= 40
+        && data.nextReattemptDate is string && data.nextReattemptDate.size() <= 20
+        && data.archived is bool
+        && data.createdAt == request.time
+        && data.updatedAt == request.time;
+    }
+
+    function isValidQuizAttempt(data) {
+      return data.keys().hasAll([
+          'ownerId', 'workspaceId', 'title', 'mode', 'subjectId', 'chapterId', 'collectionId',
+          'questionIds', 'results', 'totalQuestions', 'correctCount', 'partialCount',
+          'incorrectCount', 'scorePct', 'timeLimitSeconds', 'timeSpentSeconds',
+          'startedAtIso', 'completedAtIso', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'workspaceId', 'title', 'mode', 'subjectId', 'chapterId', 'collectionId',
+          'questionIds', 'results', 'totalQuestions', 'correctCount', 'partialCount',
+          'incorrectCount', 'scorePct', 'timeLimitSeconds', 'timeSpentSeconds',
+          'startedAtIso', 'completedAtIso', 'createdAt'
+        ])
+        && data.ownerId == request.auth.uid
+        && isOwnedWorkspace(data.workspaceId)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 140
+        && data.mode in ['random', 'timed', 'collection', 'incorrect_queue', 'single']
+        && isOptionalId(data.subjectId)
+        && isOptionalId(data.chapterId)
+        && isOptionalId(data.collectionId)
+        && data.questionIds is list && data.questionIds.size() <= 100
+        && data.results is list && data.results.size() <= 100
+        && data.totalQuestions is number && data.totalQuestions >= 0 && data.totalQuestions <= 100
+        && data.correctCount is number && data.correctCount >= 0 && data.correctCount <= 100
+        && data.partialCount is number && data.partialCount >= 0 && data.partialCount <= 100
+        && data.incorrectCount is number && data.incorrectCount >= 0 && data.incorrectCount <= 100
+        && data.scorePct is number && data.scorePct >= 0 && data.scorePct <= 100
+        && data.timeLimitSeconds is number && data.timeLimitSeconds >= 0 && data.timeLimitSeconds <= 86400
+        && data.timeSpentSeconds is number && data.timeSpentSeconds >= 0 && data.timeSpentSeconds <= 86400
+        && data.startedAtIso is string && data.startedAtIso.size() <= 40
+        && data.completedAtIso is string && data.completedAtIso.size() <= 40
+        && data.createdAt == request.time;
+    }
+
+    function isValidMistakeLog(data) {
+      return data.keys().hasAll([
+          'ownerId', 'workspaceId', 'subjectId', 'chapterId', 'topicId', 'questionId', 'testId',
+          'title', 'category', 'whatWentWrong', 'correctMethod', 'preventionNote', 'date',
+          'reattemptDate', 'status', 'reattemptCount', 'linkedRevisionId', 'linkedTaskId',
+          'archived', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'workspaceId', 'subjectId', 'chapterId', 'topicId', 'questionId', 'testId',
+          'title', 'category', 'whatWentWrong', 'correctMethod', 'preventionNote', 'date',
+          'reattemptDate', 'status', 'reattemptCount', 'linkedRevisionId', 'linkedTaskId',
+          'archived', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId == request.auth.uid
+        && isOwnedWorkspace(data.workspaceId)
+        && isOptionalId(data.subjectId)
+        && isOptionalId(data.chapterId)
+        && isOptionalId(data.topicId)
+        && isOptionalId(data.questionId)
+        && isOptionalId(data.testId)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.category in ['conceptual', 'memory', 'calculation', 'careless', 'time_management', 'presentation', 'other']
+        && data.whatWentWrong is string && data.whatWentWrong.size() <= 2000
+        && data.correctMethod is string && data.correctMethod.size() <= 2000
+        && data.preventionNote is string && data.preventionNote.size() <= 1000
+        && data.date is string && data.date.size() <= 20
+        && data.reattemptDate is string && data.reattemptDate.size() <= 20
+        && data.status in ['open', 'reviewing', 'resolved']
+        && data.reattemptCount is number && data.reattemptCount >= 0 && data.reattemptCount <= 10000
+        && isOptionalId(data.linkedRevisionId)
+        && isOptionalId(data.linkedTaskId)
+        && data.archived is bool
+        && data.createdAt == request.time
+        && data.updatedAt == request.time;
+    }
+
+    function isValidTestRecord(data) {
+      return data.keys().hasAll([
+          'ownerId', 'workspaceId', 'name', 'subjectId', 'subjectIds', 'chapterIds',
+          'testType', 'date', 'maxMarks', 'marksObtained', 'percentage',
+          'timeAllowedMinutes', 'timeTakenMinutes', 'grade', 'weakTopics',
+          'mistakesSummary', 'improvementNotes', 'attachments', 'linkedEventId',
+          'archived', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'workspaceId', 'name', 'subjectId', 'subjectIds', 'chapterIds',
+          'testType', 'date', 'maxMarks', 'marksObtained', 'percentage',
+          'timeAllowedMinutes', 'timeTakenMinutes', 'grade', 'weakTopics',
+          'mistakesSummary', 'improvementNotes', 'attachments', 'linkedEventId',
+          'archived', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId == request.auth.uid
+        && isOwnedWorkspace(data.workspaceId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 160
+        && isOptionalId(data.subjectId)
+        && data.subjectIds is list && data.subjectIds.size() <= 15
+        && data.chapterIds is list && data.chapterIds.size() <= 30
+        && data.testType in ['chapter_test', 'subject_test', 'mock_exam', 'school_exam', 'practice_paper']
+        && data.date is string && data.date.size() >= 1 && data.date.size() <= 20
+        && data.maxMarks is number && data.maxMarks >= 1 && data.maxMarks <= 10000
+        && (data.marksObtained == null || (data.marksObtained is number && data.marksObtained >= 0 && data.marksObtained <= 10000))
+        && (data.percentage == null || (data.percentage is number && data.percentage >= 0 && data.percentage <= 100))
+        && data.timeAllowedMinutes is number && data.timeAllowedMinutes >= 0 && data.timeAllowedMinutes <= 1440
+        && data.timeTakenMinutes is number && data.timeTakenMinutes >= 0 && data.timeTakenMinutes <= 1440
+        && data.grade is string && data.grade.size() <= 20
+        && data.weakTopics is list && data.weakTopics.size() <= 20
+        && data.mistakesSummary is string && data.mistakesSummary.size() <= 2000
+        && data.improvementNotes is string && data.improvementNotes.size() <= 2000
+        && data.attachments is list && data.attachments.size() <= 10
+        && isOptionalId(data.linkedEventId)
+        && data.archived is bool
+        && data.createdAt == request.time
+        && data.updatedAt == request.time;
+    }
+
     // -------------------------------------------------------------------------
     // Collection Rules (strict owner isolation + verified email gate)
     // -------------------------------------------------------------------------
@@ -999,10 +1184,11 @@ service cloud.firestore {
         && incoming().ownerId == existing().ownerId
         && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['activeWorkspaceId', 'theme', 'sidebarCollapsed', 'accountRole', 'updatedAt'])
+        && incoming().diff(existing()).affectedKeys().hasOnly(['activeWorkspaceId', 'theme', 'sidebarCollapsed', 'accountRole', 'homeLayout', 'updatedAt'])
         && (!('activeWorkspaceId' in incoming().diff(existing()).affectedKeys()) || isOptionalId(incoming().activeWorkspaceId))
         && (!('theme' in incoming().diff(existing()).affectedKeys()) || isValidTheme(incoming().theme))
         && (!('sidebarCollapsed' in incoming().diff(existing()).affectedKeys()) || incoming().sidebarCollapsed is bool)
+        && (!('homeLayout' in incoming().diff(existing()).affectedKeys()) || isValidHomeLayout(incoming().homeLayout))
         && (!('accountRole' in incoming().diff(existing()).affectedKeys())
           || (isValidAccountRole(incoming().accountRole)
             && (!('accountRole' in existing()) || existing().accountRole != 'viewer' || incoming().accountRole == 'viewer')));
@@ -1381,6 +1567,94 @@ service cloud.firestore {
       allow create: if isVerified() && isValidId(eventId) && isValidActivityEvent(incoming());
       allow update: if false;
       allow delete: if isVerified() && isValidId(eventId) && existing().ownerId == request.auth.uid;
+    }
+
+    match /questionCollections/{collectionId} {
+      allow get: if isValidId(collectionId) && isSignedIn() && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isVerified() && isValidId(collectionId) && isValidQuestionCollection(incoming());
+      allow update: if isVerified()
+        && isValidId(collectionId)
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().workspaceId == existing().workspaceId
+        && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'subjectId', 'title', 'description', 'color', 'order', 'archived', 'updatedAt'
+        ])
+        && (!('color' in incoming().diff(existing()).affectedKeys()) || isValidHexColor(incoming().color));
+      allow delete: if isVerified() && isValidId(collectionId) && existing().ownerId == request.auth.uid;
+    }
+
+    match /questions/{questionId} {
+      allow get: if isValidId(questionId) && isSignedIn() && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isVerified() && isValidId(questionId) && isValidQuestion(incoming());
+      allow update: if isVerified()
+        && isValidId(questionId)
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().workspaceId == existing().workspaceId
+        && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'subjectId', 'chapterId', 'topicId', 'collectionId', 'questionText', 'questionType',
+          'options', 'correctOptionIndex', 'answerText', 'marks', 'difficulty', 'source',
+          'year', 'tags', 'attachmentUrl', 'attachmentName', 'markedForLater',
+          'attemptCount', 'correctCount', 'incorrectCount', 'lastResult',
+          'lastAttemptedAt', 'nextReattemptDate', 'archived', 'updatedAt'
+        ])
+        && (!('attachmentUrl' in incoming().diff(existing()).affectedKeys()) || isValidUrlOrEmpty(incoming().attachmentUrl));
+      allow delete: if isVerified() && isValidId(questionId) && existing().ownerId == request.auth.uid;
+    }
+
+    match /quizAttempts/{attemptId} {
+      allow get: if isValidId(attemptId) && isSignedIn() && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isVerified() && isValidId(attemptId) && isValidQuizAttempt(incoming());
+      allow update: if false;
+      allow delete: if isVerified() && isValidId(attemptId) && existing().ownerId == request.auth.uid;
+    }
+
+    match /mistakeLogs/{mistakeId} {
+      allow get: if isValidId(mistakeId) && isSignedIn() && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isVerified() && isValidId(mistakeId) && isValidMistakeLog(incoming());
+      allow update: if isVerified()
+        && isValidId(mistakeId)
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().workspaceId == existing().workspaceId
+        && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'subjectId', 'chapterId', 'topicId', 'questionId', 'testId', 'title',
+          'category', 'whatWentWrong', 'correctMethod', 'preventionNote', 'date',
+          'reattemptDate', 'status', 'reattemptCount', 'linkedRevisionId',
+          'linkedTaskId', 'archived', 'updatedAt'
+        ]);
+      allow delete: if isVerified() && isValidId(mistakeId) && existing().ownerId == request.auth.uid;
+    }
+
+    match /testRecords/{testId} {
+      allow get: if isValidId(testId) && isSignedIn() && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isVerified() && isValidId(testId) && isValidTestRecord(incoming());
+      allow update: if isVerified()
+        && isValidId(testId)
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().workspaceId == existing().workspaceId
+        && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'subjectId', 'subjectIds', 'chapterIds', 'testType', 'date',
+          'maxMarks', 'marksObtained', 'percentage', 'timeAllowedMinutes',
+          'timeTakenMinutes', 'grade', 'weakTopics', 'mistakesSummary',
+          'improvementNotes', 'attachments', 'linkedEventId', 'archived', 'updatedAt'
+        ]);
+      allow delete: if isVerified() && isValidId(testId) && existing().ownerId == request.auth.uid;
     }
 
     // -------------------------------------------------------------------------

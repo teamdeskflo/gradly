@@ -87,6 +87,7 @@ import {
   toggleChapterNotesFlag,
   touchChapterOpened,
   updateChapterDetails,
+  updateHomeLayout,
   updateSection,
   updateSidebarCollapsed,
   updateSubject,
@@ -255,13 +256,50 @@ import { ChapterDetailDrawer } from './components/ChapterDetailDrawer';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { GlobalSearchModal } from './components/GlobalSearchModal';
 import { GradlyLogo } from './components/GradlyLogo';
+import type {
+  HomeLayoutPrefs,
+  MistakeCategory,
+  MistakeRecord,
+  QuestionCollection,
+  QuestionRecord,
+  QuizAttemptRecord,
+  TestRecord,
+} from './types/assessment';
+import {
+  deriveInAppNotifications,
+  getMistakeCategoryLabel,
+  normalizeHomeLayout,
+} from './lib/assessmentMath';
+import {
+  createMistake,
+  createQuestion,
+  createQuestionCollection,
+  createTestRecord,
+  deleteMistake,
+  deleteQuestion,
+  deleteQuestionCollection,
+  deleteTestRecord,
+  recordQuizAttempt,
+  subscribeMistakeLogs,
+  subscribeQuestionCollections,
+  subscribeQuestions,
+  subscribeQuizAttempts,
+  subscribeTestRecords,
+  updateMistake,
+  updateQuestion,
+  updateQuestionCollection,
+  updateTestRecord,
+} from './lib/assessmentService';
 import { HomeDashboard } from './components/HomeDashboard';
+import { KeyboardShortcutsModal } from './components/KeyboardShortcutsModal';
 import { MetricDetailDrawer } from './components/MetricDetailDrawer';
+import { MistakeNotebookView } from './components/MistakeNotebookView';
 import { NotesStudioView } from './components/NotesStudioView';
 import { NotesTrackerView } from './components/NotesTrackerView';
 import { OverallProgressView } from './components/OverallProgressView';
 import { ParentTeacherAnalyticsView } from './components/ParentTeacherAnalyticsView';
-import { QuickAddModal } from './components/QuickAddModal';
+import { QuestionBankView } from './components/QuestionBankView';
+import { QuickAddModal, type QuickAddTab } from './components/QuickAddModal';
 import { ResourceDetailDrawer } from './components/ResourceDetailDrawer';
 import { ResourceFormModal } from './components/ResourceFormModal';
 import { DailyPlannerView } from './components/DailyPlannerView';
@@ -269,12 +307,14 @@ import { RevisionEngineView } from './components/RevisionEngineView';
 import { SettingsView } from './components/SettingsView';
 import { ShareProgressModal } from './components/ShareProgressModal';
 import { StagePlaceholderView } from './components/StagePlaceholderView';
+import { StudentAnalyticsReport } from './components/StudentAnalyticsReport';
 import { StudySessionBar } from './components/StudySessionBar';
 import { StudySessionsView } from './components/StudySessionsView';
 import { SubjectsView } from './components/SubjectsView';
 import { SubjectWorkspaceView } from './components/SubjectWorkspaceView';
 import { SyllabusView } from './components/SyllabusView';
 import { TasksView } from './components/TasksView';
+import { TestsExamsView } from './components/TestsExamsView';
 import { Toast, type ToastMessage } from './components/Toast';
 import { ViewerAccountView } from './components/ViewerAccountView';
 import { ViewerShell } from './components/ViewerShell';
@@ -423,6 +463,14 @@ function GradlyApp() {
   const [dailyReviews, setDailyReviews] = useState<DailyReviewRecord[]>([]);
   const [scheduleEvents, setScheduleEvents] = useState<ScheduleEventRecord[]>([]);
   const [studySessions, setStudySessions] = useState<StudySessionRecord[]>([]);
+  const [questionCollections, setQuestionCollections] = useState<QuestionCollection[]>([]);
+  const [questions, setQuestions] = useState<QuestionRecord[]>([]);
+  const [quizAttempts, setQuizAttempts] = useState<QuizAttemptRecord[]>([]);
+  const [mistakeLogs, setMistakeLogs] = useState<MistakeRecord[]>([]);
+  const [testRecords, setTestRecords] = useState<TestRecord[]>([]);
+  const [homeLayout, setHomeLayout] = useState<HomeLayoutPrefs | null>(null);
+  const [analyticsTab, setAnalyticsTab] = useState<'overview' | 'report'>('overview');
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [planningRulesBlocked, setPlanningRulesBlocked] = useState(false);
   const [revisionItems, setRevisionItems] = useState<RevisionItemRecord[]>([]);
   const [revisionLogs, setRevisionLogs] = useState<RevisionLogRecord[]>([]);
@@ -497,7 +545,7 @@ function GradlyApp() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [quickAddState, setQuickAddState] = useState<{
     open: boolean;
-    tab: 'chapter' | 'subject' | 'task';
+    tab: QuickAddTab;
     subjectId?: string;
   }>({ open: false, tab: 'chapter' });
   const [resourceFormState, setResourceFormState] = useState<{
@@ -650,18 +698,75 @@ function GradlyApp() {
     return () => mq.removeEventListener('change', onChange);
   }, [theme]);
 
-  // Global keyboard shortcut Cmd/Ctrl+K for search
+  // Global keyboard shortcuts (Cmd/Ctrl+K, Shift+N, ?, Esc, G+key navigation)
+  const gChordRef = useRef<number>(0);
   useEffect(() => {
-    if (!user || !workspace) return;
+    if (!user || !workspace || !accountRoleResolved || accountRole !== 'student') return;
+    const isEditable = (target: EventTarget | null) => {
+      if (!(target instanceof HTMLElement)) return false;
+      const tag = target.tagName.toLowerCase();
+      return (
+        tag === 'input' ||
+        tag === 'textarea' ||
+        tag === 'select' ||
+        target.isContentEditable
+      );
+    };
+    const navMap: Record<string, AppPageId> = {
+      h: 'home',
+      s: 'subjects',
+      y: 'syllabus',
+      t: 'tasks',
+      p: 'planner',
+      r: 'revision',
+      q: 'questions',
+      m: 'mistakes',
+      e: 'tests',
+      a: 'analytics',
+      i: 'ai',
+    };
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setSearchOpen((v) => !v);
+        return;
+      }
+      if (e.key === 'Escape') {
+        setShortcutsOpen(false);
+        return;
+      }
+      if (isEditable(e.target) || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.shiftKey && e.key.toLowerCase() === 'n') {
+        e.preventDefault();
+        setQuickAddState({ open: true, tab: 'task' });
+        return;
+      }
+      if (e.key === '?') {
+        e.preventDefault();
+        setShortcutsOpen((v) => !v);
+        return;
+      }
+      const lower = e.key.toLowerCase();
+      if (lower === 'g') {
+        gChordRef.current = Date.now();
+        return;
+      }
+      if (Date.now() - gChordRef.current < 1200 && navMap[lower]) {
+        e.preventDefault();
+        gChordRef.current = 0;
+        const targetPage = navMap[lower];
+        const nextRoute: AppRoute = { page: targetPage, query: {} };
+        ignoringHashChangeRef.current = true;
+        window.location.hash = buildHashUrl(nextRoute.page, nextRoute.query);
+        setRoute(nextRoute);
+        setTimeout(() => {
+          ignoringHashChangeRef.current = false;
+        }, 0);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [user, workspace]);
+  }, [user, workspace, accountRoleResolved, accountRole]);
 
   // Startup Firestore connectivity check
   useEffect(() => {
@@ -754,6 +859,11 @@ function GradlyApp() {
         if (settings.theme) setTheme(settings.theme);
         if (typeof settings.sidebarCollapsed === 'boolean') {
           setSidebarCollapsed(settings.sidebarCollapsed);
+        }
+        if (settings.homeLayout) {
+          setHomeLayout(normalizeHomeLayout(settings.homeLayout));
+        } else {
+          setHomeLayout(null);
         }
 
         if (resolvedRole === 'viewer') {
@@ -937,6 +1047,11 @@ function GradlyApp() {
       setRevisionRulesBlocked(false);
       setActiveTimer(null);
       setActivities([]);
+      setQuestionCollections([]);
+      setQuestions([]);
+      setQuizAttempts([]);
+      setMistakeLogs([]);
+      setTestRecords([]);
       return;
     }
 
@@ -1319,6 +1434,37 @@ function GradlyApp() {
       (err) => reportListenerError(err, 'activityEvents')
     );
 
+    const unsubQuestionCollections = subscribeQuestionCollections(
+      uid,
+      wsId,
+      setQuestionCollections,
+      (err) => reportListenerError(err, 'questionCollections')
+    );
+    const unsubQuestions = subscribeQuestions(
+      uid,
+      wsId,
+      setQuestions,
+      (err) => reportListenerError(err, 'questions')
+    );
+    const unsubQuizAttempts = subscribeQuizAttempts(
+      uid,
+      wsId,
+      setQuizAttempts,
+      (err) => reportListenerError(err, 'quizAttempts')
+    );
+    const unsubMistakeLogs = subscribeMistakeLogs(
+      uid,
+      wsId,
+      setMistakeLogs,
+      (err) => reportListenerError(err, 'mistakeLogs')
+    );
+    const unsubTestRecords = subscribeTestRecords(
+      uid,
+      wsId,
+      setTestRecords,
+      (err) => reportListenerError(err, 'testRecords')
+    );
+
     fetchAiProviderStatus()
       .then((status) => setAiStatus(status))
       .catch(() => {
@@ -1345,8 +1491,13 @@ function GradlyApp() {
       unsubRevisionItems();
       unsubRevisionLogs();
       unsubActivity();
+      unsubQuestionCollections();
+      unsubQuestions();
+      unsubQuizAttempts();
+      unsubMistakeLogs();
+      unsubTestRecords();
     };
-  }, [authReady, uid, wsId, reportListenerError]);
+  }, [authReady, uid, wsId, accountRoleResolved, accountRole, reportListenerError]);
 
   const handleOpenGeneratedDraft = useCallback(
     (jobId: string, noteId: string) => {
@@ -3199,7 +3350,8 @@ function GradlyApp() {
     }, 'Saved spaced-revision intervals');
   };
 
-  const handleCreateRevisionItem = async (input: CreateRevisionItemInput) => {
+  const handleCreateRevisionItem = async (input: CreateRevisionItemInput): Promise<string> => {
+    let createdId = '';
     await runMutation(async () => {
       const res = await createRevisionItem(
         user.uid,
@@ -3208,11 +3360,151 @@ function GradlyApp() {
         effectiveRevisionSettings,
         { onRulesBlocked: handleRevisionRulesBlocked }
       );
+      createdId = res.item?.id ?? '';
       if (res.persistedLocally || revisionRulesBlocked) {
         syncLocalRevisionState();
       }
     }, `Scheduled "${input.title}"`);
+    return createdId;
   };
+
+  const handleUpdateHomeLayout = async (next: HomeLayoutPrefs) => {
+    setHomeLayout(next);
+    await runMutation(() => updateHomeLayout(user.uid, next));
+  };
+
+  const handleLogMistakeFromQuestion = async (q: QuestionRecord, category: MistakeCategory = 'conceptual') => {
+    const id = await runMutation(
+      () =>
+        createMistake(user.uid, workspace.id, {
+          subjectId: q.subjectId,
+          chapterId: q.chapterId,
+          questionId: q.id,
+          title: q.questionText.slice(0, 120),
+          category,
+          whatWentWrong: 'Marked incorrect during practice.',
+          correctMethod: q.answerText.slice(0, 1000),
+          date: getLocalDateKey(),
+          reattemptDate: getLocalDateKey(),
+          status: 'open',
+        }),
+      'Logged to Mistake Notebook'
+    );
+    if (id) {
+      showToast('success', 'Logged mistake', {
+        actionLabel: 'Open Mistakes',
+        onAction: () => navigateRoute('mistakes', { mistakeId: id }),
+      });
+    }
+  };
+
+  const handleAddQuestionToRevision = async (q: QuestionRecord) => {
+    const id = await handleCreateRevisionItem({
+      subjectId: q.subjectId || undefined,
+      chapterId: q.chapterId || undefined,
+      title: `Practice: ${q.questionText.slice(0, 90)}`,
+      notes: q.answerText ? `Answer: ${q.answerText.slice(0, 300)}` : undefined,
+      dueDate: getLocalDateKey(),
+      intervals: effectiveRevisionSettings.defaultIntervals,
+      initialConfidence: 2,
+      importance: 3,
+    });
+    if (id) {
+      showToast('success', 'Added to Revision Centre', {
+        actionLabel: 'Open Revision',
+        onAction: () => navigateRoute('revision', { revisionId: id }),
+      });
+    }
+  };
+
+  const handleCreateTaskFromQuestion = async (q: QuestionRecord) => {
+    const tk = await handleCreateTask({
+      title: `Reattempt: ${q.questionText.slice(0, 90)}`,
+      subjectId: q.subjectId || '',
+      chapterId: q.chapterId || '',
+      category: 'practice',
+      priority: 'High',
+      plannedDate: getLocalDateKey(),
+    });
+    if (tk?.id) {
+      showToast('success', 'Created practice task', {
+        actionLabel: 'Open Tasks',
+        onAction: () => navigateRoute('tasks', { taskId: tk.id }),
+      });
+    }
+  };
+
+  const handleLinkMistakeToRevision = async (m: MistakeRecord): Promise<string> => {
+    const revId = await handleCreateRevisionItem({
+      subjectId: m.subjectId || undefined,
+      chapterId: m.chapterId || undefined,
+      title: `Mistake: ${m.title.slice(0, 90)}`,
+      notes: `${getMistakeCategoryLabel(m.category)}${m.preventionNote ? ` · Prevent: ${m.preventionNote}` : ''}`,
+      dueDate: m.reattemptDate || getLocalDateKey(),
+      intervals: effectiveRevisionSettings.defaultIntervals,
+      initialConfidence: 1,
+      importance: 4,
+    });
+    if (revId) {
+      await runMutation(() => updateMistake(m.id, { linkedRevisionId: revId }));
+    }
+    return revId;
+  };
+
+  const handleLinkMistakeToTask = async (m: MistakeRecord): Promise<string> => {
+    const tk = await handleCreateTask({
+      title: `Fix mistake: ${m.title.slice(0, 90)}`,
+      description: m.preventionNote || m.whatWentWrong || '',
+      subjectId: m.subjectId || '',
+      chapterId: m.chapterId || '',
+      category: 'revision',
+      priority: 'High',
+      plannedDate: m.reattemptDate || getLocalDateKey(),
+    });
+    if (tk?.id) {
+      await runMutation(() => updateMistake(m.id, { linkedTaskId: tk.id }));
+      return tk.id;
+    }
+    return '';
+  };
+
+  const handleLogMistakeFromTest = async (t: TestRecord) => {
+    const id = await runMutation(
+      () =>
+        createMistake(user.uid, workspace.id, {
+          subjectId: t.subjectId,
+          chapterId: t.chapterIds[0] || '',
+          testId: t.id,
+          title: `${t.name}: ${t.weakTopics[0] || 'Review errors'}`,
+          category: 'conceptual',
+          whatWentWrong: t.mistakesSummary || `Weak areas: ${t.weakTopics.join(', ')}`,
+          preventionNote: t.improvementNotes || '',
+          date: getLocalDateKey(),
+          reattemptDate: getLocalDateKey(),
+          status: 'open',
+        }),
+      'Mistake logged from test'
+    );
+    if (id) {
+      navigateRoute('mistakes', { mistakeId: id });
+    }
+  };
+
+  const inAppNotifications = useMemo(
+    () =>
+      accountRole === 'student'
+        ? deriveInAppNotifications({
+            tasks,
+            revisionItems,
+            scheduleEvents,
+            testRecords,
+            mistakes: mistakeLogs,
+            questions,
+            subjects,
+          })
+        : [],
+    [accountRole, tasks, revisionItems, scheduleEvents, testRecords, mistakeLogs, questions, subjects]
+  );
 
   const handleLogRevisionReview = async (
     item: RevisionItemRecord,
@@ -3319,8 +3611,12 @@ function GradlyApp() {
       ? 'Study Sessions'
       : route.page === 'analytics'
       ? 'Analytics'
+      : route.page === 'questions'
+      ? 'Question Bank & Quizzes'
       : route.page === 'mistakes'
       ? 'Mistake Notebook'
+      : route.page === 'tests'
+      ? 'Tests & Exams'
       : undefined;
 
   return (
@@ -3348,6 +3644,9 @@ function GradlyApp() {
         saveStatus={saveStatus}
         onOpenSearch={() => setSearchOpen(true)}
         onOpenQuickAdd={() => setQuickAddState({ open: true, tab: 'chapter' })}
+        onOpenShortcuts={() => setShortcutsOpen(true)}
+        notifications={inAppNotifications}
+        onNavigateRoute={navigateRoute}
         studioJobState={
           studioGenerationJobs.some((j) => j.status === 'running')
             ? 'running'
@@ -3381,6 +3680,11 @@ function GradlyApp() {
             scheduleEvents={scheduleEvents}
             studySessions={studySessions}
             revisionItems={revisionItems}
+            questions={questions}
+            mistakes={mistakeLogs}
+            testRecords={testRecords}
+            homeLayout={homeLayout}
+            onUpdateHomeLayout={handleUpdateHomeLayout}
             activities={activities}
             onOpenPanel={setActivePanel}
             onNavigateRoute={navigateRoute}
@@ -3616,6 +3920,10 @@ function GradlyApp() {
               scheduleEvents={scheduleEvents}
               studySessions={studySessions}
               revisionItems={revisionItems}
+              questions={questions}
+              collections={questionCollections}
+              mistakes={mistakeLogs}
+              testRecords={testRecords}
               activeTab={
                 (['overview', 'syllabus', 'notes', 'resources', 'practice', 'revision', 'tests', 'analytics'].includes(
                   route.query.tab ?? ''
@@ -3925,7 +4233,9 @@ function GradlyApp() {
             onOpenChapter={handleOpenChapter}
             onStartFocusTimer={startFocusTimer}
             onSaveSettings={handleSaveRevisionSettings}
-            onCreateRevisionItem={handleCreateRevisionItem}
+            onCreateRevisionItem={(input) =>
+              handleCreateRevisionItem(input).then(() => undefined)
+            }
             onLogReview={handleLogRevisionReview}
             onRescheduleItem={handleRescheduleRevisionItem}
             onUpdateRevisionItem={handleUpdateRevisionItem}
@@ -3994,23 +4304,157 @@ function GradlyApp() {
           />
         )}
 
-        {route.page === 'analytics' && workspace && (
-          <ParentTeacherAnalyticsView
-            workspace={workspace}
-            workspaces={workspaces}
+        {route.page === 'questions' && (
+          <QuestionBankView
             subjects={subjects}
             chapters={chapters}
-            studySessions={studySessions}
-            scheduleEvents={scheduleEvents}
-            tasks={tasks}
-            activities={activities}
-            onSwitchWorkspace={handleSwitchWorkspace}
-            onNavigateRoute={navigateRoute}
+            collections={questionCollections}
+            questions={questions}
+            quizAttempts={quizAttempts}
+            initialSubjectId={route.query.subject}
+            initialChapterId={route.query.chapter}
+            initialCollectionId={route.query.collectionId}
+            initialQuestionId={route.query.questionId}
+            initialTab={route.query.tab}
+            onCreateCollection={(input) =>
+              runMutation(() => createQuestionCollection(user.uid, workspace.id, input), 'Created collection').then((id) => id ?? '')
+            }
+            onUpdateCollection={(id, updates) =>
+              runMutation(() => updateQuestionCollection(id, updates), 'Updated collection')
+            }
+            onDeleteCollection={(id) =>
+              runMutation(() => deleteQuestionCollection(id), 'Deleted collection')
+            }
+            onCreateQuestion={(input) =>
+              runMutation(() => createQuestion(user.uid, workspace.id, input), 'Added question').then((id) => id ?? '')
+            }
+            onUpdateQuestion={(id, updates) =>
+              runMutation(() => updateQuestion(id, updates), 'Updated question')
+            }
+            onDeleteQuestion={(id) =>
+              runMutation(() => deleteQuestion(id), 'Deleted question')
+            }
+            onRecordQuizAttempt={(input) =>
+              runMutation(() => recordQuizAttempt(user.uid, workspace.id, input), 'Quiz attempt saved').then((id) => id ?? '')
+            }
+            onLogMistakeFromQuestion={handleLogMistakeFromQuestion}
+            onAddQuestionToRevision={handleAddQuestionToRevision}
+            onCreateTaskFromQuestion={handleCreateTaskFromQuestion}
             onOpenChapter={handleOpenChapter}
-            onBack={handleBack}
-            onOpenShareModal={() => setShareModalOpen(true)}
-            pendingRequestsCount={pendingShareRequestsCount}
+            onNavigateRoute={navigateRoute}
           />
+        )}
+
+        {route.page === 'mistakes' && (
+          <MistakeNotebookView
+            subjects={subjects}
+            chapters={chapters}
+            mistakes={mistakeLogs}
+            questions={questions}
+            tests={testRecords}
+            initialSubjectId={route.query.subject}
+            initialChapterId={route.query.chapter}
+            initialMistakeId={route.query.mistakeId}
+            onCreateMistake={(input) =>
+              runMutation(() => createMistake(user.uid, workspace.id, input), 'Logged mistake').then((id) => id ?? '')
+            }
+            onUpdateMistake={(id, updates) =>
+              runMutation(() => updateMistake(id, updates), 'Updated mistake')
+            }
+            onDeleteMistake={(id) =>
+              runMutation(() => deleteMistake(id), 'Deleted mistake')
+            }
+            onLinkRevision={handleLinkMistakeToRevision}
+            onLinkTask={handleLinkMistakeToTask}
+            onOpenChapter={handleOpenChapter}
+            onNavigateRoute={navigateRoute}
+          />
+        )}
+
+        {route.page === 'tests' && (
+          <TestsExamsView
+            subjects={subjects}
+            chapters={chapters}
+            tests={testRecords}
+            scheduleEvents={scheduleEvents}
+            mistakes={mistakeLogs}
+            initialSubjectId={route.query.subject}
+            initialTestId={route.query.testId}
+            onCreateTest={(input) =>
+              runMutation(() => createTestRecord(user.uid, workspace.id, input), 'Added test').then((id) => id ?? '')
+            }
+            onUpdateTest={(id, updates) =>
+              runMutation(() => updateTestRecord(id, updates), 'Updated test')
+            }
+            onDeleteTest={(id) =>
+              runMutation(() => deleteTestRecord(id), 'Deleted test')
+            }
+            onLogMistakeFromTest={handleLogMistakeFromTest}
+            onOpenChapter={handleOpenChapter}
+            onNavigateRoute={navigateRoute}
+          />
+        )}
+
+        {route.page === 'analytics' && workspace && (
+          <div className="space-y-5">
+            <div className="inline-flex p-1 bg-[#EAE2D3] dark:bg-[#191815] border border-[#DDD4C3] dark:border-[#2F2C27] rounded-xl print:hidden">
+              <button
+                type="button"
+                onClick={() => setAnalyticsTab('overview')}
+                className={`px-4 py-1.5 text-[13px] font-semibold rounded-lg transition-colors ${
+                  analyticsTab === 'overview'
+                    ? 'bg-[#292723] text-[#F5F0E6] dark:bg-[#FF6A00] dark:text-[#292723]'
+                    : 'text-[#665F54] dark:text-[#A9A193] hover:text-[#292723] dark:hover:text-[#F5F0E6]'
+                }`}
+              >
+                Overview
+              </button>
+              <button
+                type="button"
+                onClick={() => setAnalyticsTab('report')}
+                className={`px-4 py-1.5 text-[13px] font-semibold rounded-lg transition-colors ${
+                  analyticsTab === 'report'
+                    ? 'bg-[#292723] text-[#F5F0E6] dark:bg-[#FF6A00] dark:text-[#292723]'
+                    : 'text-[#665F54] dark:text-[#A9A193] hover:text-[#292723] dark:hover:text-[#F5F0E6]'
+                }`}
+              >
+                Detailed Report &amp; Export
+              </button>
+            </div>
+            {analyticsTab === 'overview' ? (
+              <ParentTeacherAnalyticsView
+                workspace={workspace}
+                workspaces={workspaces}
+                subjects={subjects}
+                chapters={chapters}
+                studySessions={studySessions}
+                scheduleEvents={scheduleEvents}
+                tasks={tasks}
+                activities={activities}
+                onSwitchWorkspace={handleSwitchWorkspace}
+                onNavigateRoute={navigateRoute}
+                onOpenChapter={handleOpenChapter}
+                onBack={handleBack}
+                onOpenShareModal={() => setShareModalOpen(true)}
+                pendingRequestsCount={pendingShareRequestsCount}
+              />
+            ) : (
+              <StudentAnalyticsReport
+                workspaceName={workspace.name}
+                subjects={subjects}
+                chapters={chapters}
+                tasks={tasks}
+                studySessions={studySessions}
+                revisionItems={revisionItems}
+                revisionLogs={revisionLogs}
+                questions={questions}
+                mistakes={mistakeLogs}
+                tests={testRecords}
+                onOpenChapter={handleOpenChapter}
+                onNavigateRoute={navigateRoute}
+              />
+            )}
+          </div>
         )}
 
         {route.page !== 'home' &&
@@ -4021,6 +4465,9 @@ function GradlyApp() {
           route.page !== 'tasks' &&
           route.page !== 'planner' &&
           route.page !== 'revision' &&
+          route.page !== 'questions' &&
+          route.page !== 'mistakes' &&
+          route.page !== 'tests' &&
           route.page !== 'timetable' &&
           route.page !== 'calendar' &&
           route.page !== 'sessions' &&
@@ -4180,13 +4627,36 @@ function GradlyApp() {
             intervals: effectiveRevisionSettings.defaultIntervals,
             initialConfidence: ch.confidence || 2,
             importance: ch.importance || 3,
-          })
+          }).then(() => undefined)
         }
         onOpenRevisionForChapter={(ch, revisionId) =>
           navigateRoute('revision', {
             subject: ch.subjectId,
             chapter: ch.id,
             revisionId,
+          })
+        }
+        questions={questions}
+        mistakes={mistakeLogs}
+        testRecords={testRecords}
+        onOpenQuestionsForChapter={(ch, questionId) =>
+          navigateRoute('questions', {
+            subject: ch.subjectId,
+            chapter: ch.id,
+            questionId,
+          })
+        }
+        onOpenMistakesForChapter={(ch, mistakeId) =>
+          navigateRoute('mistakes', {
+            subject: ch.subjectId,
+            chapter: ch.id,
+            mistakeId,
+          })
+        }
+        onOpenTestsForChapter={(ch, testId) =>
+          navigateRoute('tests', {
+            subject: ch.subjectId,
+            testId,
           })
         }
       />
@@ -4252,6 +4722,11 @@ function GradlyApp() {
         tasks={tasks}
         scheduleEvents={scheduleEvents}
         revisionItems={revisionItems}
+        studioNotes={studioNotes}
+        resources={resources}
+        questions={questions}
+        mistakes={mistakeLogs}
+        testRecords={testRecords}
         onNavigate={handleSelectNavSection}
         onOpenChapter={handleOpenChapter}
         onOpenSubjectInSyllabus={handleOpenSubjectInSyllabus}
@@ -4276,6 +4751,38 @@ function GradlyApp() {
             revisionId: rev.id,
           })
         }
+        onOpenStudioNote={(note) =>
+          navigateRoute('notesStudio', {
+            subject: note.subjectId || undefined,
+            noteId: note.id,
+          })
+        }
+        onOpenResource={(res) => handleOpenResource(res)}
+        onOpenQuestion={(q) =>
+          navigateRoute('questions', {
+            subject: q.subjectId || undefined,
+            chapter: q.chapterId || undefined,
+            questionId: q.id,
+          })
+        }
+        onOpenMistake={(m) =>
+          navigateRoute('mistakes', {
+            subject: m.subjectId || undefined,
+            chapter: m.chapterId || undefined,
+            mistakeId: m.id,
+          })
+        }
+        onOpenTest={(t) =>
+          navigateRoute('tests', {
+            subject: t.subjectId || undefined,
+            testId: t.id,
+          })
+        }
+      />
+
+      <KeyboardShortcutsModal
+        open={shortcutsOpen}
+        onClose={() => setShortcutsOpen(false)}
       />
 
       <QuickAddModal
@@ -4300,6 +4807,16 @@ function GradlyApp() {
           ).then(() => undefined)
         }
         onAddTask={handleCreateTask}
+        onAddQuestion={(input) =>
+          runMutation(() => createQuestion(user.uid, workspace.id, input), 'Added question')
+        }
+        onAddMistake={(input) =>
+          runMutation(() => createMistake(user.uid, workspace.id, input), 'Logged mistake')
+        }
+        onAddTest={(input) =>
+          runMutation(() => createTestRecord(user.uid, workspace.id, input), 'Added test')
+        }
+        onJumpTo={(target) => navigateRoute(target)}
       />
 
       <StudySessionBar

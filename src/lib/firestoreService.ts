@@ -176,6 +176,24 @@ export async function updateSidebarCollapsed(uid: string, sidebarCollapsed: bool
   }
 }
 
+export async function updateHomeLayout(
+  uid: string,
+  layout: { order: string[]; hidden: string[] }
+): Promise<void> {
+  const path = `userSettings/${uid}`;
+  try {
+    await updateDoc(doc(db, 'userSettings', uid), {
+      homeLayout: {
+        order: layout.order.slice(0, 20),
+        hidden: layout.hidden.slice(0, 20),
+      },
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
 export async function switchActiveWorkspace(uid: string, workspaceId: string): Promise<void> {
   const path = `userSettings/${uid}`;
   try {

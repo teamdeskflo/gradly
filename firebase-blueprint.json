@@ -24,6 +24,7 @@
         "theme": { "type": "string", "enum": ["light", "dark", "system"] },
         "sidebarCollapsed": { "type": "boolean" },
         "accountRole": { "type": "string", "enum": ["student", "viewer"] },
+        "homeLayout": { "type": "object", "description": "Per-user Home module order and hidden module IDs." },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -283,7 +284,7 @@
         "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "workspaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "action": { "type": "string", "minLength": 1, "maxLength": 120 },
-        "entityType": { "type": "string", "enum": ["workspace", "subject", "section", "chapter", "topic", "resource", "folder", "studio_note", "ai_settings", "ai_assistant", "settings", "task", "schedule_event", "study_session", "daily_review", "revision_item", "revision_log", "revision_settings"] },
+        "entityType": { "type": "string", "enum": ["workspace", "subject", "section", "chapter", "topic", "resource", "folder", "studio_note", "ai_settings", "ai_assistant", "settings", "task", "schedule_event", "study_session", "daily_review", "revision_item", "revision_log", "revision_settings", "question", "collection", "quiz_attempt", "mistake", "test"] },
         "entityId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]*$" },
         "entityTitle": { "type": "string", "maxLength": 160 },
         "createdAt": { "type": "string", "format": "date-time" }
@@ -841,6 +842,146 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ownerId", "workspaceId", "subjectId", "isUnassigned", "chapters", "studySessions", "scheduleEvents", "contentHash", "updatedAt"]
+    },
+    "QuestionCollection": {
+      "title": "QuestionCollection",
+      "description": "Custom student-defined collection grouping practice questions.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "workspaceId": { "type": "string" },
+        "subjectId": { "type": "string" },
+        "title": { "type": "string", "maxLength": 100 },
+        "description": { "type": "string", "maxLength": 400 },
+        "color": { "type": "string" },
+        "order": { "type": "number" },
+        "archived": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "workspaceId", "subjectId", "title", "description", "color", "order", "archived", "createdAt", "updatedAt"]
+    },
+    "Question": {
+      "title": "Question",
+      "description": "Practice question bank item with attempt stats and reattempt scheduling.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "workspaceId": { "type": "string" },
+        "subjectId": { "type": "string" },
+        "chapterId": { "type": "string" },
+        "topicId": { "type": "string" },
+        "collectionId": { "type": "string" },
+        "questionText": { "type": "string", "maxLength": 4000 },
+        "questionType": { "type": "string", "enum": ["mcq", "short", "long", "numerical", "assertion_reason", "true_false", "other"] },
+        "options": { "type": "array" },
+        "correctOptionIndex": { "type": ["number", "null"] },
+        "answerText": { "type": "string", "maxLength": 4000 },
+        "marks": { "type": "number" },
+        "difficulty": { "type": "string", "enum": ["Easy", "Medium", "Hard"] },
+        "source": { "type": "string" },
+        "year": { "type": "string" },
+        "tags": { "type": "array" },
+        "attachmentUrl": { "type": "string" },
+        "attachmentName": { "type": "string" },
+        "markedForLater": { "type": "boolean" },
+        "attemptCount": { "type": "number" },
+        "correctCount": { "type": "number" },
+        "incorrectCount": { "type": "number" },
+        "lastResult": { "type": "string", "enum": ["", "correct", "partial", "incorrect"] },
+        "lastAttemptedAt": { "type": "string" },
+        "nextReattemptDate": { "type": "string" },
+        "archived": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "workspaceId", "subjectId", "chapterId", "topicId", "collectionId", "questionText", "questionType", "options", "correctOptionIndex", "answerText", "marks", "difficulty", "source", "year", "tags", "attachmentUrl", "attachmentName", "markedForLater", "attemptCount", "correctCount", "incorrectCount", "lastResult", "lastAttemptedAt", "nextReattemptDate", "archived", "createdAt", "updatedAt"]
+    },
+    "QuizAttempt": {
+      "title": "QuizAttempt",
+      "description": "Immutable completed random/timed/collection quiz attempt summary.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "workspaceId": { "type": "string" },
+        "title": { "type": "string" },
+        "mode": { "type": "string", "enum": ["random", "timed", "collection", "incorrect_queue", "single"] },
+        "subjectId": { "type": "string" },
+        "chapterId": { "type": "string" },
+        "collectionId": { "type": "string" },
+        "questionIds": { "type": "array" },
+        "results": { "type": "array" },
+        "totalQuestions": { "type": "number" },
+        "correctCount": { "type": "number" },
+        "partialCount": { "type": "number" },
+        "incorrectCount": { "type": "number" },
+        "scorePct": { "type": "number" },
+        "timeLimitSeconds": { "type": "number" },
+        "timeSpentSeconds": { "type": "number" },
+        "startedAtIso": { "type": "string" },
+        "completedAtIso": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "workspaceId", "title", "mode", "subjectId", "chapterId", "collectionId", "questionIds", "results", "totalQuestions", "correctCount", "partialCount", "incorrectCount", "scorePct", "timeLimitSeconds", "timeSpentSeconds", "startedAtIso", "completedAtIso", "createdAt"]
+    },
+    "MistakeLog": {
+      "title": "MistakeLog",
+      "description": "Mistake notebook entry linked to questions, tests, revisions, and tasks.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "workspaceId": { "type": "string" },
+        "subjectId": { "type": "string" },
+        "chapterId": { "type": "string" },
+        "topicId": { "type": "string" },
+        "questionId": { "type": "string" },
+        "testId": { "type": "string" },
+        "title": { "type": "string" },
+        "category": { "type": "string", "enum": ["conceptual", "memory", "calculation", "careless", "time_management", "presentation", "other"] },
+        "whatWentWrong": { "type": "string" },
+        "correctMethod": { "type": "string" },
+        "preventionNote": { "type": "string" },
+        "date": { "type": "string" },
+        "reattemptDate": { "type": "string" },
+        "status": { "type": "string", "enum": ["open", "reviewing", "resolved"] },
+        "reattemptCount": { "type": "number" },
+        "linkedRevisionId": { "type": "string" },
+        "linkedTaskId": { "type": "string" },
+        "archived": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "workspaceId", "subjectId", "chapterId", "topicId", "questionId", "testId", "title", "category", "whatWentWrong", "correctMethod", "preventionNote", "date", "reattemptDate", "status", "reattemptCount", "linkedRevisionId", "linkedTaskId", "archived", "createdAt", "updatedAt"]
+    },
+    "TestRecord": {
+      "title": "TestRecord",
+      "description": "Dedicated test or exam score record with normalised %, weak topics, and attachment metadata.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "workspaceId": { "type": "string" },
+        "name": { "type": "string" },
+        "subjectId": { "type": "string" },
+        "subjectIds": { "type": "array" },
+        "chapterIds": { "type": "array" },
+        "testType": { "type": "string", "enum": ["chapter_test", "subject_test", "mock_exam", "school_exam", "practice_paper"] },
+        "date": { "type": "string" },
+        "maxMarks": { "type": "number" },
+        "marksObtained": { "type": ["number", "null"] },
+        "percentage": { "type": ["number", "null"] },
+        "timeAllowedMinutes": { "type": "number" },
+        "timeTakenMinutes": { "type": "number" },
+        "grade": { "type": "string" },
+        "weakTopics": { "type": "array" },
+        "mistakesSummary": { "type": "string" },
+        "improvementNotes": { "type": "string" },
+        "attachments": { "type": "array" },
+        "linkedEventId": { "type": "string" },
+        "archived": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "workspaceId", "name", "subjectId", "subjectIds", "chapterIds", "testType", "date", "maxMarks", "marksObtained", "percentage", "timeAllowedMinutes", "timeTakenMinutes", "grade", "weakTopics", "mistakesSummary", "improvementNotes", "attachments", "linkedEventId", "archived", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -939,6 +1080,26 @@
     "/activityEvents/{eventId}": {
       "schema": { "$ref": "#/entities/ActivityEvent" },
       "description": "Real user activity log entries."
+    },
+    "/questionCollections/{collectionId}": {
+      "schema": { "$ref": "#/entities/QuestionCollection" },
+      "description": "Custom student practice question collections; strictly owner-isolated."
+    },
+    "/questions/{questionId}": {
+      "schema": { "$ref": "#/entities/Question" },
+      "description": "Practice question bank items; strictly owner-isolated."
+    },
+    "/quizAttempts/{attemptId}": {
+      "schema": { "$ref": "#/entities/QuizAttempt" },
+      "description": "Immutable completed quiz attempts; strictly owner-isolated."
+    },
+    "/mistakeLogs/{mistakeId}": {
+      "schema": { "$ref": "#/entities/MistakeLog" },
+      "description": "Mistake notebook entries; strictly owner-isolated."
+    },
+    "/testRecords/{testId}": {
+      "schema": { "$ref": "#/entities/TestRecord" },
+      "description": "Tests and exam records with scores and weak topics; strictly owner-isolated."
     },
     "/progressInvites/{inviteCode}": {
       "schema": { "$ref": "#/entities/ProgressInvite" },

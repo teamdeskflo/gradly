@@ -1,16 +1,25 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import {
+  AlertTriangle,
+  ArrowDown,
   ArrowRight,
+  ArrowUp,
   ArrowUpRight,
+  BarChart3,
   BookOpen,
   Calendar,
   Check,
   CheckSquare,
+  Eye,
+  EyeOff,
+  HelpCircle,
+  LayoutGrid,
   PenTool,
   Play,
   Plus,
   RotateCcw,
   Sparkles,
+  Target,
   Timer,
 } from 'lucide-react';
 import {
@@ -28,6 +37,21 @@ import type {
   StudyTaskRecord,
 } from '../types/planning';
 import type { RevisionItemRecord } from '../types/revision';
+import {
+  DEFAULT_HOME_MODULE_ORDER,
+  HOME_MODULES,
+  type HomeLayoutPrefs,
+  type HomeModuleId,
+  type MistakeRecord,
+  type QuestionRecord,
+  type TestRecord,
+} from '../types/assessment';
+import {
+  computeMistakeBreakdown,
+  computeTestStats,
+  computeWeeklyStudyBars,
+  normalizeHomeLayout,
+} from '../lib/assessmentMath';
 import {
   getRevisionBucket,
   sortRevisionItemsByPriority,
@@ -62,10 +86,15 @@ interface HomeDashboardProps {
   scheduleEvents?: ScheduleEventRecord[];
   studySessions?: StudySessionRecord[];
   revisionItems?: RevisionItemRecord[];
+  questions?: QuestionRecord[];
+  mistakes?: MistakeRecord[];
+  testRecords?: TestRecord[];
+  homeLayout?: HomeLayoutPrefs | null;
+  onUpdateHomeLayout?: (layout: HomeLayoutPrefs) => Promise<void>;
   activities: ActivityEvent[];
   onOpenPanel: (panel: MetricPanelId) => void;
   onNavigateRoute: (page: AppPageId, query?: RouteQuery) => void;
-  onOpenQuickAdd: (tab?: 'chapter' | 'subject' | 'task', subjectId?: string) => void;
+  onOpenQuickAdd: (tab?: 'chapter' | 'subject' | 'task' | 'question' | 'mistake' | 'test', subjectId?: string) => void;
   onOpenChapter: (chapter: Chapter) => void;
   onStartSession: (chapter: Chapter) => void;
   onToggleTaskComplete?: (task: StudyTaskRecord) => Promise<void>;
@@ -93,6 +122,11 @@ export function HomeDashboard({
   scheduleEvents = [],
   studySessions = [],
   revisionItems = [],
+  questions = [],
+  mistakes = [],
+  testRecords = [],
+  homeLayout,
+  onUpdateHomeLayout,
   activities,
   onOpenPanel,
   onNavigateRoute,
@@ -102,6 +136,10 @@ export function HomeDashboard({
   onToggleTaskComplete,
   onStartFocusTimer,
 }: HomeDashboardProps) {
+  const [customizing, setCustomizing] = useState(false);
+  const [savingLayout, setSavingLayout] = useState(false);
+  const resolvedLayout = useMemo(() => normalizeHomeLayout(homeLayout), [homeLayout]);
+  const hiddenSet = useMemo(() => new Set<HomeModuleId>(resolvedLayout.hidden), [resolvedLayout.hidden]);
   const todayKey = getLocalDateKey();
   const stats = useMemo(
     () => calculateWorkspaceStats(subjects, chapters),
@@ -228,13 +266,67 @@ export function HomeDashboard({
     };
   }, [tasks]);
 
+  const activeQuestions = useMemo(() => questions.filter((q) => !q.archived), [questions]);
+  const incorrectQuestions = useMemo(
+    () => activeQuestions.filter((q) => q.lastResult === 'incorrect'),
+    [activeQuestions]
+  );
+  const reattemptQuestionsDue = useMemo(
+    () => activeQuestions.filter((q) => q.nextReattemptDate && q.nextReattemptDate <= todayKey),
+    [activeQuestions, todayKey]
+  );
+  const activeMistakes = useMemo(() => mistakes.filter((m) => !m.archived && m.status !== 'resolved'), [mistakes]);
+  const mistakeBreakdown = useMemo(() => computeMistakeBreakdown(mistakes), [mistakes]);
+  const testStats = useMemo(() => computeTestStats(testRecords, subjects), [testRecords, subjects]);
+  const upcomingTests = useMemo(
+    () => testRecords.filter((t) => !t.archived && t.date >= todayKey && t.marksObtained === null).sort((a, b) => a.date.localeCompare(b.date)).slice(0, 4),
+    [testRecords, todayKey]
+  );
+  const recentGradedTests = useMemo(
+    () => testRecords.filter((t) => !t.archived && t.marksObtained !== null && t.percentage !== null).sort((a, b) => b.date.localeCompare(a.date)).slice(0, 4),
+    [testRecords]
+  );
+  const weeklyBars = useMemo(() => computeWeeklyStudyBars(studySessions, todayKey), [studySessions, todayKey]);
+  const weeklyMaxMins = useMemo(() => Math.max(30, ...weeklyBars.map((b) => b.minutes)), [weeklyBars]);
+
+  const moduleMetaMap = useMemo(() => new Map(HOME_MODULES.map((m) => [m.id, m])), []);
+
+  const persistLayout = async (next: HomeLayoutPrefs) => {
+    if (!onUpdateHomeLayout) return;
+    setSavingLayout(true);
+    try {
+      await onUpdateHomeLayout(next);
+    } finally {
+      setSavingLayout(false);
+    }
+  };
+
+  const moveModule = (id: HomeModuleId, dir: -1 | 1) => {
+    const idx = resolvedLayout.order.indexOf(id);
+    const target = idx + dir;
+    if (idx < 0 || target < 0 || target >= resolvedLayout.order.length) return;
+    const order = [...resolvedLayout.order];
+    [order[idx], order[target]] = [order[target], order[idx]];
+    void persistLayout({ order, hidden: resolvedLayout.hidden });
+  };
+
+  const toggleModuleHidden = (id: HomeModuleId) => {
+    const hidden = hiddenSet.has(id)
+      ? resolvedLayout.hidden.filter((h) => h !== id)
+      : [...resolvedLayout.hidden, id];
+    void persistLayout({ order: resolvedLayout.order, hidden });
+  };
+
+  const resetLayout = () => {
+    void persistLayout({ order: [...DEFAULT_HOME_MODULE_ORDER], hidden: [] });
+  };
+
   const daysUntilExam = getDaysUntilDate(workspace.examDate);
   const fullGreetingName = (workspace.studentName || userDisplayName || '').trim();
   const firstName = fullGreetingName ? fullGreetingName.split(/\s+/)[0] : '';
 
-  return (
-    <div className="space-y-6">
-      {/* Header row */}
+  // Header row
+  const renderHeader = (
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <h1 className="font-display text-[28px] font-bold leading-[1.2] tracking-[-0.02em] text-[#292723] dark:text-[#F5F0E6] inline-flex flex-wrap items-center gap-2">
@@ -270,7 +362,21 @@ export function HomeDashboard({
           </p>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {onUpdateHomeLayout && (
+            <button
+              type="button"
+              onClick={() => setCustomizing((v) => !v)}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 text-[14px] font-medium rounded-xl border transition-colors whitespace-nowrap ${
+                customizing
+                  ? 'bg-[#292723] text-[#F5F0E6] border-[#292723] dark:bg-[#FF6A00] dark:text-[#292723] dark:border-[#FF6A00]'
+                  : 'text-[#292723] dark:text-[#F5F0E6] bg-[#FCF9F4] dark:bg-[#191815] border-[#DDD4C3] dark:border-[#2F2C27] hover:bg-[#EAE2D3] dark:hover:bg-[#24221E]'
+              }`}
+            >
+              <LayoutGrid className="w-4 h-4" />
+              {customizing ? 'Done' : 'Customize'}
+            </button>
+          )}
           <button
             type="button"
             onClick={() => onOpenQuickAdd('chapter')}
@@ -295,8 +401,11 @@ export function HomeDashboard({
           </button>
         </div>
       </div>
+  );
 
-      {/* Primary Hero KPI Trio — exact 3-color blocks preserved */}
+  const moduleSections: Record<HomeModuleId, React.ReactNode> = {
+    primaryMetrics: (
+      /* Primary Hero KPI Trio — exact 3-color blocks preserved */
       <section aria-label="Primary study metrics" className="grid grid-cols-1 md:grid-cols-3 gap-4">
         {/* Card 1: Overall Syllabus */}
         <div className="bg-[#FF6A00] text-[#292723] rounded-2xl p-6 flex flex-col justify-between min-h-[144px] hover:bg-[#f26400] transition-colors group">
@@ -384,8 +493,9 @@ export function HomeDashboard({
           </div>
         </div>
       </section>
-
-      {/* Secondary Notes & Status Row */}
+    ),
+    notesMetrics: (
+      /* Secondary Notes & Status Row */
       <section aria-label="Notes and pending metrics" className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         {/* Not started */}
         <div className="bg-[#FCF9F4] dark:bg-[#191815] border border-[#DDD4C3] dark:border-[#2F2C27] hover:border-[#FF6A00] rounded-2xl px-5 py-4 flex items-center justify-between transition-colors">
@@ -463,10 +573,9 @@ export function HomeDashboard({
           </button>
         </div>
       </section>
-
-      {/* Main 2-column grid */}
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
-        <section className="xl:col-span-7 bg-[#FCF9F4] dark:bg-[#191815] border border-[#DDD4C3] dark:border-[#2F2C27] rounded-2xl p-6">
+    ),
+    subjectProgress: (
+      <section className="bg-[#FCF9F4] dark:bg-[#191815] border border-[#DDD4C3] dark:border-[#2F2C27] rounded-2xl p-6">
           <div className="flex items-center justify-between gap-4 mb-4">
             <div>
               <h2 className="font-display text-[20px] font-semibold leading-[1.3] tracking-[-0.015em] text-[#292723] dark:text-[#F5F0E6]">
@@ -623,9 +732,8 @@ export function HomeDashboard({
             </div>
           )}
         </section>
-
-        <div className="xl:col-span-5 space-y-5">
-          {/* Continue Studying */}
+    ),
+    continueStudying: (
           <section className="bg-[#FCF9F4] dark:bg-[#191815] border border-[#DDD4C3] dark:border-[#2F2C27] rounded-2xl p-6">
             <div className="flex items-center justify-between gap-2 mb-3">
               <h2 className="font-display text-[20px] font-semibold leading-[1.3] tracking-[-0.015em] text-[#292723] dark:text-[#F5F0E6]">
@@ -705,8 +813,8 @@ export function HomeDashboard({
               </div>
             )}
           </section>
-
-          {/* Needs Review & Low Confidence */}
+    ),
+    reviewQueue: (
           <section className="bg-[#FCF9F4] dark:bg-[#191815] border border-[#DDD4C3] dark:border-[#2F2C27] rounded-2xl p-6">
             <div className="flex items-center justify-between gap-2 mb-3">
               <h2 className="font-display text-[20px] font-semibold leading-[1.3] tracking-[-0.015em] text-[#292723] dark:text-[#F5F0E6]">
@@ -812,8 +920,8 @@ export function HomeDashboard({
               </div>
             )}
           </section>
-
-          {/* Recent Activity */}
+    ),
+    recentActivity: (
           <section className="bg-[#FCF9F4] dark:bg-[#191815] border border-[#DDD4C3] dark:border-[#2F2C27] rounded-2xl p-6">
             <div className="flex items-center justify-between gap-2 mb-3">
               <h2 className="font-display text-[20px] font-semibold leading-[1.3] tracking-[-0.015em] text-[#292723] dark:text-[#F5F0E6]">
@@ -892,10 +1000,8 @@ export function HomeDashboard({
               </ul>
             )}
           </section>
-        </div>
-      </div>
-
-      {/* Live Notes Library & Resources Strip */}
+    ),
+    notesLibrary: (
       <section
         aria-label="Notes library summary"
         className="bg-[#FCF9F4] dark:bg-[#191815] border border-[#DDD4C3] dark:border-[#2F2C27] rounded-2xl p-6 space-y-4"
@@ -950,8 +1056,8 @@ export function HomeDashboard({
           ))}
         </div>
       </section>
-
-      {/* Live Notes Studio Summary & Recent Production */}
+    ),
+    notesStudio: (
       <section
         aria-label="Notes Studio summary"
         className="bg-[#FCF9F4] dark:bg-[#191815] border border-[#DDD4C3] dark:border-[#2F2C27] rounded-2xl p-6 space-y-4"
@@ -1029,8 +1135,8 @@ export function HomeDashboard({
           </div>
         )}
       </section>
-
-      {/* Live AI Study Assistant Card */}
+    ),
+    aiAssistant: (
       <section
         aria-label="AI Study Assistant"
         className="bg-[#FCF9F4] dark:bg-[#191815] border border-[#DDD4C3] dark:border-[#2F2C27] rounded-2xl p-6 space-y-4"
@@ -1112,8 +1218,8 @@ export function HomeDashboard({
           </div>
         )}
       </section>
-
-      {/* Tasks, Daily Planner, Timetable & Focus Sessions Hub */}
+    ),
+    tasksAndSchedule: (
       <section aria-label="Tasks, schedule and focus timer" className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
         <div className="xl:col-span-6 bg-[#FCF9F4] dark:bg-[#191815] border border-[#DDD4C3] dark:border-[#2F2C27] rounded-2xl p-6 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1356,8 +1462,8 @@ export function HomeDashboard({
           </section>
         </div>
       </section>
-
-      {/* Spaced-Revision Due Queue */}
+    ),
+    revisionQueue: (
       <section
         aria-label="Spaced Revision Queue"
         className="bg-[#FCF9F4] dark:bg-[#191815] border border-[#DDD4C3] dark:border-[#2F2C27] rounded-2xl p-6 space-y-4"
@@ -1478,11 +1584,372 @@ export function HomeDashboard({
           </div>
         )}
       </section>
+    ),
+    practiceAndMistakes: (
+      <section
+        aria-label="Practice and mistakes queue"
+        className="bg-[#FCF9F4] dark:bg-[#191815] border border-[#DDD4C3] dark:border-[#2F2C27] rounded-2xl p-6 space-y-4"
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <h2 className="font-display text-[20px] font-semibold leading-[1.3] tracking-[-0.015em] flex items-center gap-2">
+              <AlertTriangle className="w-5 h-5 text-[#FF6A00]" />
+              Practice &amp; Mistake Queue
+            </h2>
+            <p className="text-[13px] text-[#665F54] dark:text-[#A9A193] mt-0.5 tabular-nums">
+              {activeQuestions.length} saved questions · {incorrectQuestions.length} incorrect · {reattemptQuestionsDue.length} reattempts due · {activeMistakes.length} open mistakes
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-3 text-[13px] font-semibold">
+            <button
+              type="button"
+              onClick={() => onNavigateRoute('questions')}
+              className="text-[#FF6A00] hover:underline"
+            >
+              Question Bank
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigateRoute('mistakes')}
+              className="inline-flex items-center gap-1 text-[#FF6A00] hover:underline"
+            >
+              Mistake Notebook <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          <button
+            type="button"
+            onClick={() => onNavigateRoute('questions', { tab: 'incorrect' })}
+            className="text-left rounded-xl p-4 bg-[#F5F0E6] dark:bg-[#10100E] border border-[#DDD4C3] dark:border-[#2F2C27] hover:border-[#FF6A00] transition-colors"
+          >
+            <p className="text-[12px] text-[#665F54] dark:text-[#A9A193] flex items-center gap-1.5">
+              <HelpCircle className="w-3.5 h-3.5 text-[#FF6A00]" /> Incorrect Queue
+            </p>
+            <p className="font-display text-[26px] font-bold tabular-nums mt-1">
+              {incorrectQuestions.length}
+            </p>
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigateRoute('questions', { tab: 'reattempt' })}
+            className="text-left rounded-xl p-4 bg-[#F5F0E6] dark:bg-[#10100E] border border-[#DDD4C3] dark:border-[#2F2C27] hover:border-[#FF6A00] transition-colors"
+          >
+            <p className="text-[12px] text-[#665F54] dark:text-[#A9A193]">Reattempts Due</p>
+            <p className="font-display text-[26px] font-bold tabular-nums mt-1">
+              {reattemptQuestionsDue.length}
+            </p>
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigateRoute('mistakes')}
+            className="text-left rounded-xl p-4 bg-[#F5F0E6] dark:bg-[#10100E] border border-[#DDD4C3] dark:border-[#2F2C27] hover:border-[#FF6A00] transition-colors"
+          >
+            <p className="text-[12px] text-[#665F54] dark:text-[#A9A193]">Open Mistakes</p>
+            <p className="font-display text-[26px] font-bold tabular-nums mt-1">
+              {activeMistakes.length}
+            </p>
+          </button>
+          <button
+            type="button"
+            onClick={() => onOpenQuickAdd('mistake')}
+            className="text-left rounded-xl p-4 bg-[#F5F0E6] dark:bg-[#10100E] border border-dashed border-[#DDD4C3] dark:border-[#2F2C27] hover:border-[#FF6A00] transition-colors flex flex-col justify-between"
+          >
+            <p className="text-[12px] text-[#665F54] dark:text-[#A9A193]">Quick Action</p>
+            <p className="text-[14px] font-bold text-[#FF6A00] mt-1">+ Log Mistake</p>
+          </button>
+        </div>
+
+        {mistakeBreakdown.repeatedChapterIds.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2 pt-1 text-[12px]">
+            <span className="font-semibold text-[#665F54] dark:text-[#A9A193]">Repeated mistakes:</span>
+            {mistakeBreakdown.repeatedChapterIds.slice(0, 4).map(([chapterId, count]) => {
+              const ch = chapterMap.get(chapterId);
+              if (!ch) return null;
+              return (
+                <button
+                  key={chapterId}
+                  type="button"
+                  onClick={() => onOpenChapter(ch)}
+                  className="px-2.5 py-1 rounded-lg bg-rose-500/10 text-rose-700 dark:text-rose-300 font-semibold hover:bg-rose-500/20 tabular-nums"
+                >
+                  {ch.title} ({count})
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </section>
+    ),
+    testsOverview: (
+      <section
+        aria-label="Upcoming and recent tests"
+        className="bg-[#FCF9F4] dark:bg-[#191815] border border-[#DDD4C3] dark:border-[#2F2C27] rounded-2xl p-6 space-y-4"
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <h2 className="font-display text-[20px] font-semibold leading-[1.3] tracking-[-0.015em] flex items-center gap-2">
+              <Target className="w-5 h-5 text-[#FF6A00]" />
+              Tests &amp; Marks Overview
+            </h2>
+            <p className="text-[13px] text-[#665F54] dark:text-[#A9A193] mt-0.5 tabular-nums">
+              {testStats.scoredTests} graded · {testStats.averagePct !== null ? `${testStats.averagePct}% avg` : 'No scores yet'} · {upcomingTests.length} upcoming
+            </p>
+          </div>
+          <div className="flex items-center gap-3 text-[13px] font-semibold">
+            <button
+              type="button"
+              onClick={() => onOpenQuickAdd('test')}
+              className="text-[#FF6A00] hover:underline"
+            >
+              + Add Test
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigateRoute('tests')}
+              className="inline-flex items-center gap-1 text-[#FF6A00] hover:underline"
+            >
+              All Tests <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+
+        {upcomingTests.length === 0 && recentGradedTests.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-[#DDD4C3] dark:border-[#2F2C27] px-4 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <p className="text-[13px] text-[#665F54] dark:text-[#A9A193]">
+              Track unit tests, mocks, and school exams to monitor normalised percentage trends and weak topics.
+            </p>
+            <button
+              type="button"
+              onClick={() => onNavigateRoute('tests')}
+              className="px-3.5 py-1.5 text-[13px] font-semibold bg-[#FF6A00] text-[#292723] rounded-lg whitespace-nowrap shrink-0"
+            >
+              Open Tests
+            </button>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="space-y-2">
+              <p className="text-[12px] font-semibold uppercase tracking-wide text-[#665F54] dark:text-[#A9A193]">
+                Upcoming
+              </p>
+              {upcomingTests.length === 0 ? (
+                <p className="text-[13px] text-[#665F54] dark:text-[#A9A193]">No upcoming ungraded exams.</p>
+              ) : (
+                <ul className="divide-y divide-[#DDD4C3]/70 dark:divide-[#2F2C27]">
+                  {upcomingTests.map((t) => (
+                    <li key={t.id} className="py-2 flex items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => onNavigateRoute('tests', { testId: t.id })}
+                        className="text-left min-w-0 flex-1 hover:text-[#FF6A00]"
+                      >
+                        <p className="text-[14px] font-semibold truncate">{t.name}</p>
+                        <p className="text-[12px] text-[#665F54] dark:text-[#A9A193] tabular-nums">
+                          {formatShortDate(t.date)} · {subjectMap.get(t.subjectId)?.name ?? 'Multi-subject'}
+                        </p>
+                      </button>
+                      <span className="text-[12px] font-semibold text-[#FF6A00] tabular-nums shrink-0">
+                        /{t.maxMarks}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+            <div className="space-y-2">
+              <p className="text-[12px] font-semibold uppercase tracking-wide text-[#665F54] dark:text-[#A9A193]">
+                Recent Scores
+              </p>
+              {recentGradedTests.length === 0 ? (
+                <p className="text-[13px] text-[#665F54] dark:text-[#A9A193]">No graded tests logged yet.</p>
+              ) : (
+                <ul className="divide-y divide-[#DDD4C3]/70 dark:divide-[#2F2C27]">
+                  {recentGradedTests.map((t) => (
+                    <li key={t.id} className="py-2 flex items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => onNavigateRoute('tests', { testId: t.id })}
+                        className="text-left min-w-0 flex-1 hover:text-[#FF6A00]"
+                      >
+                        <p className="text-[14px] font-semibold truncate">{t.name}</p>
+                        <p className="text-[12px] text-[#665F54] dark:text-[#A9A193] tabular-nums">
+                          {formatShortDate(t.date)} · {t.marksObtained}/{t.maxMarks}
+                        </p>
+                      </button>
+                      <span className="font-display text-[15px] font-bold text-[#FF6A00] tabular-nums shrink-0">
+                        {t.percentage}%
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </div>
+        )}
+      </section>
+    ),
+    weeklyActivity: (
+      <section
+        aria-label="Weekly study activity"
+        className="bg-[#FCF9F4] dark:bg-[#191815] border border-[#DDD4C3] dark:border-[#2F2C27] rounded-2xl p-6 space-y-4"
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <h2 className="font-display text-[20px] font-semibold leading-[1.3] tracking-[-0.015em] flex items-center gap-2">
+              <BarChart3 className="w-5 h-5 text-[#FF6A00]" />
+              Weekly Study Activity
+            </h2>
+            <p className="text-[13px] text-[#665F54] dark:text-[#A9A193] mt-0.5 tabular-nums">
+              {formatMinutes(sessionSummary.weekMins)} logged across the last 7 days · Today: {formatMinutes(sessionSummary.todayMins)}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => onNavigateRoute('sessions')}
+            className="inline-flex items-center gap-1 text-[13px] font-semibold text-[#FF6A00] hover:underline whitespace-nowrap"
+          >
+            Open Sessions <ArrowRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
+
+        <div className="grid grid-cols-7 gap-2 items-end h-[120px] pt-2">
+          {weeklyBars.map((bar) => {
+            const pct = bar.minutes > 0 ? Math.max(8, Math.round((bar.minutes / weeklyMaxMins) * 100)) : 3;
+            return (
+              <button
+                key={bar.dateKey}
+                type="button"
+                onClick={() => onNavigateRoute('sessions', { date: bar.dateKey })}
+                title={`${bar.dateKey}: ${formatMinutes(bar.minutes)}`}
+                className="flex flex-col items-center justify-end h-full gap-1.5 group"
+              >
+                <span className="text-[11px] font-semibold tabular-nums text-[#665F54] dark:text-[#A9A193] group-hover:text-[#FF6A00]">
+                  {bar.minutes > 0 ? `${bar.minutes}m` : '0'}
+                </span>
+                <span className="w-full max-w-[44px] flex-1 flex items-end bg-[#EAE2D3] dark:bg-[#24221E] rounded-lg overflow-hidden">
+                  <span
+                    className={`w-full rounded-t-lg transition-all ${
+                      bar.minutes > 0 ? 'bg-[#FF6A00] group-hover:bg-[#e55f00]' : 'bg-transparent'
+                    }`}
+                    style={{ height: `${pct}%` }}
+                  />
+                </span>
+                <span className="text-[11px] font-medium text-[#665F54] dark:text-[#A9A193]">
+                  {bar.label}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+    ),
+  };
+
+  const visibleOrder = resolvedLayout.order.filter((id) => !hiddenSet.has(id));
+  const hiddenModules = resolvedLayout.order.filter((id) => hiddenSet.has(id));
+
+  return (
+    <div className="space-y-6">
+      {renderHeader}
+
+      {customizing && (
+        <section
+          aria-label="Customize Home modules"
+          className="bg-[#FCF9F4] dark:bg-[#191815] border-2 border-[#FF6A00]/60 rounded-2xl p-5 space-y-4"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="font-display text-[17px] font-bold">Customize Home Modules</h2>
+              <p className="text-[12px] text-[#665F54] dark:text-[#A9A193]">
+                Reorder, hide, or restore modules. Changes save to your account automatically.
+                {savingLayout ? ' Saving…' : ''}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={resetLayout}
+              className="px-3 py-1.5 text-[12px] font-semibold border border-[#DDD4C3] dark:border-[#2F2C27] hover:border-[#FF6A00] rounded-lg"
+            >
+              Reset Default
+            </button>
+          </div>
+          <ul className="divide-y divide-[#DDD4C3]/60 dark:divide-[#2F2C27]">
+            {resolvedLayout.order.map((id, idx) => {
+              const meta = moduleMetaMap.get(id);
+              const isHidden = hiddenSet.has(id);
+              return (
+                <li key={id} className="py-2 flex items-center justify-between gap-3">
+                  <div className={`min-w-0 ${isHidden ? 'opacity-50' : ''}`}>
+                    <p className="text-[14px] font-semibold truncate">{meta?.label ?? id}</p>
+                    <p className="text-[12px] text-[#665F54] dark:text-[#A9A193] truncate">
+                      {meta?.description}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      disabled={idx === 0}
+                      onClick={() => moveModule(id, -1)}
+                      aria-label={`Move ${meta?.label ?? id} up`}
+                      className="p-1.5 rounded-lg border border-[#DDD4C3] dark:border-[#2F2C27] hover:border-[#FF6A00] disabled:opacity-30"
+                    >
+                      <ArrowUp className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={idx === resolvedLayout.order.length - 1}
+                      onClick={() => moveModule(id, 1)}
+                      aria-label={`Move ${meta?.label ?? id} down`}
+                      className="p-1.5 rounded-lg border border-[#DDD4C3] dark:border-[#2F2C27] hover:border-[#FF6A00] disabled:opacity-30"
+                    >
+                      <ArrowDown className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => toggleModuleHidden(id)}
+                      aria-label={isHidden ? `Show ${meta?.label ?? id}` : `Hide ${meta?.label ?? id}`}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[12px] font-semibold border transition-colors ${
+                        isHidden
+                          ? 'border-[#FF6A00] text-[#FF6A00]'
+                          : 'border-[#DDD4C3] dark:border-[#2F2C27] text-[#665F54] dark:text-[#A9A193] hover:text-[#292723] dark:hover:text-[#F5F0E6]'
+                      }`}
+                    >
+                      {isHidden ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+                      {isHidden ? 'Restore' : 'Hide'}
+                    </button>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
+
+      {visibleOrder.map((id) => (
+        <div key={id}>{moduleSections[id]}</div>
+      ))}
+
+      {hiddenModules.length > 0 && !customizing && (
+        <section className="bg-[#FCF9F4] dark:bg-[#191815] border border-dashed border-[#DDD4C3] dark:border-[#2F2C27] rounded-2xl px-5 py-3.5 flex flex-wrap items-center justify-between gap-2 text-[13px]">
+          <span className="text-[#665F54] dark:text-[#A9A193]">
+            {hiddenModules.length} hidden module{hiddenModules.length === 1 ? '' : 's'}
+          </span>
+          <button
+            type="button"
+            onClick={() => setCustomizing(true)}
+            className="font-semibold text-[#FF6A00] hover:underline"
+          >
+            Restore modules
+          </button>
+        </section>
+      )}
 
       <section className="bg-[#FCF9F4] dark:bg-[#191815] border border-[#DDD4C3] dark:border-[#2F2C27] rounded-2xl px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <p className="text-[13px] text-[#665F54] dark:text-[#A9A193] leading-relaxed">
           <span className="font-semibold text-[#292723] dark:text-[#F5F0E6]">Gradly Active Modules:</span>{' '}
-          Workspaces, Subjects &amp; Subject Workspaces (8 tabs), Syllabus &amp; Chapters with 14-item checklists and CSV import, Notes Studio (A4 templates, rich editor, Assamese &amp; math PDF/DOCX export, Gemini &amp; OpenAI), AI Study Assistant, Kanban &amp; List Tasks, Dedicated Daily Planner &amp; Review, Spaced Revision Centre, Timetable &amp; Calendar, Focus Timer &amp; Study Sessions, and Notes Library &amp; Resources.
+          Workspaces, Subjects &amp; Syllabus, Notes Studio, AI Assistant, Tasks &amp; Daily Planner, Spaced Revision, Question Bank &amp; Quizzes, Mistake Notebook, Tests &amp; Exams, Analytics &amp; Reports, Timetable &amp; Calendar, Focus Sessions, and Notes Library.
         </p>
         <button
           type="button"

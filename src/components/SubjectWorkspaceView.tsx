@@ -29,6 +29,13 @@ import type {
   StudyTaskRecord,
 } from '../types/planning';
 import type { RevisionItemRecord } from '../types/revision';
+import type {
+  MistakeRecord,
+  QuestionCollection,
+  QuestionRecord,
+  TestRecord,
+} from '../types/assessment';
+import { computeTestStats, getMistakeCategoryLabel } from '../lib/assessmentMath';
 import { getRevisionBucket, sortRevisionItemsByPriority } from '../lib/revisionMath';
 import { formatShortDate, getLocalDateKey } from '../lib/planningMath';
 import {
@@ -55,6 +62,10 @@ interface SubjectWorkspaceViewProps {
   scheduleEvents?: ScheduleEventRecord[];
   studySessions?: StudySessionRecord[];
   revisionItems?: RevisionItemRecord[];
+  questions?: QuestionRecord[];
+  collections?: QuestionCollection[];
+  mistakes?: MistakeRecord[];
+  testRecords?: TestRecord[];
   activeTab: SubjectWorkspaceTab;
   onChangeTab: (tab: SubjectWorkspaceTab) => void;
   onNavigateRoute: (page: AppPageId, query?: RouteQuery) => void;
@@ -125,6 +136,10 @@ export function SubjectWorkspaceView({
   scheduleEvents = [],
   studySessions = [],
   revisionItems = [],
+  questions = [],
+  collections = [],
+  mistakes = [],
+  testRecords = [],
   activeTab,
   onChangeTab,
   onNavigateRoute,
@@ -226,6 +241,44 @@ export function SubjectWorkspaceView({
   const subjectSessionMinutes = useMemo(
     () => subjectSessions.reduce((acc, s) => acc + s.durationMinutes, 0),
     [subjectSessions]
+  );
+
+  const subjectQuestions = useMemo(
+    () => questions.filter((q) => !q.archived && q.subjectId === subject.id),
+    [questions, subject.id]
+  );
+
+  const subjectIncorrectQuestions = useMemo(
+    () => subjectQuestions.filter((q) => q.lastResult === 'incorrect'),
+    [subjectQuestions]
+  );
+
+  const subjectCollections = useMemo(
+    () => collections.filter((c) => !c.archived && c.subjectId === subject.id),
+    [collections, subject.id]
+  );
+
+  const subjectMistakes = useMemo(
+    () => mistakes.filter((m) => !m.archived && m.subjectId === subject.id),
+    [mistakes, subject.id]
+  );
+
+  const subjectOpenMistakes = useMemo(
+    () => subjectMistakes.filter((m) => m.status !== 'resolved'),
+    [subjectMistakes]
+  );
+
+  const subjectTestRecords = useMemo(
+    () =>
+      testRecords
+        .filter((t) => !t.archived && (t.subjectId === subject.id || t.subjectIds.includes(subject.id)))
+        .sort((a, b) => b.date.localeCompare(a.date)),
+    [testRecords, subject.id]
+  );
+
+  const subjectTestStats = useMemo(
+    () => computeTestStats(subjectTestRecords, subjects),
+    [subjectTestRecords, subjects]
   );
 
   const todayKey = getLocalDateKey();
@@ -819,12 +872,90 @@ export function SubjectWorkspaceView({
         />
       )}
 
-      {/* Tab 5: Practice & Questions (AI-powered practice tools) */}
+      {/* Tab 5: Practice & Questions (real Question Bank + Mistake Notebook + AI tools) */}
       {activeTab === 'practice' && (
         <div className="space-y-4">
           <div className="bg-[#FCF9F4] dark:bg-[#191815] border border-[#DDD4C3] dark:border-[#2F2C27] rounded-2xl p-6 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h2 className="font-display text-[20px] font-semibold">
+                  Question Bank &amp; Mistakes · {subject.name}
+                </h2>
+                <p className="text-[13px] text-[#665F54] dark:text-[#A9A193] mt-0.5 tabular-nums">
+                  {subjectQuestions.length} questions · {subjectCollections.length} collections · {subjectIncorrectQuestions.length} incorrect · {subjectOpenMistakes.length} open mistakes
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => onNavigateRoute('questions', { subject: subject.id })}
+                  className="px-3.5 py-2 text-[13px] font-semibold bg-[#FF6A00] text-[#292723] rounded-xl"
+                >
+                  Open Questions
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onNavigateRoute('questions', { subject: subject.id, tab: 'quiz' })}
+                  className="px-3.5 py-2 text-[13px] font-semibold border border-[#DDD4C3] dark:border-[#2F2C27] hover:border-[#FF6A00] rounded-xl"
+                >
+                  Start Quiz
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onNavigateRoute('mistakes', { subject: subject.id })}
+                  className="px-3.5 py-2 text-[13px] font-semibold border border-[#DDD4C3] dark:border-[#2F2C27] hover:border-[#FF6A00] rounded-xl"
+                >
+                  Mistake Notebook
+                </button>
+              </div>
+            </div>
+
+            {subjectQuestions.length > 0 && (
+              <ul className="divide-y divide-[#DDD4C3]/70 dark:divide-[#2F2C27] border border-[#DDD4C3] dark:border-[#2F2C27] rounded-xl overflow-hidden bg-[#F5F0E6]/40 dark:bg-[#10100E]/40">
+                {subjectQuestions.slice(0, 6).map((q) => (
+                  <li key={q.id}>
+                    <button
+                      type="button"
+                      onClick={() => onNavigateRoute('questions', { subject: subject.id, questionId: q.id })}
+                      className="w-full px-4 py-2.5 flex items-center justify-between gap-3 text-left hover:bg-[#EAE2D3]/60 dark:hover:bg-[#24221E]/60"
+                    >
+                      <span className="text-[14px] font-medium truncate">{q.questionText}</span>
+                      <span className="text-[12px] text-[#665F54] dark:text-[#A9A193] shrink-0 tabular-nums">
+                        {q.difficulty} · {q.lastResult || 'unattempted'}
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            {subjectOpenMistakes.length > 0 && (
+              <div className="space-y-2 pt-1">
+                <p className="text-[12px] font-semibold uppercase tracking-wide text-[#665F54] dark:text-[#A9A193]">
+                  Open Mistakes ({subjectOpenMistakes.length})
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {subjectOpenMistakes.slice(0, 4).map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => onNavigateRoute('mistakes', { subject: subject.id, mistakeId: m.id })}
+                      className="text-left px-3.5 py-2.5 rounded-xl border border-[#DDD4C3] dark:border-[#2F2C27] bg-[#F5F0E6] dark:bg-[#10100E] hover:border-[#FF6A00]"
+                    >
+                      <p className="text-[13px] font-semibold truncate">{m.title}</p>
+                      <p className="text-[11px] text-[#665F54] dark:text-[#A9A193] truncate">
+                        {getMistakeCategoryLabel(m.category)} · {m.status}
+                      </p>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="bg-[#FCF9F4] dark:bg-[#191815] border border-[#DDD4C3] dark:border-[#2F2C27] rounded-2xl p-6 space-y-4">
             <div>
-              <h2 className="font-display text-[20px] font-semibold">Practice &amp; Active Recall</h2>
+              <h2 className="font-display text-[20px] font-semibold">AI Practice &amp; Active Recall</h2>
               <p className="text-[14px] text-[#665F54] dark:text-[#A9A193] mt-1">
                 Generate quizzes, flashcards, checklists, or written answer feedback grounded in your {subject.name} notes and chapters.
               </p>
@@ -875,26 +1006,36 @@ export function SubjectWorkspaceView({
         </div>
       )}
 
-      {/* Tab 7: Tests & Marks (connected to Calendar Tests & Test Prep tasks) */}
+      {/* Tab 7: Tests & Marks (connected to Test Records + Calendar Tests & Test Prep tasks) */}
       {activeTab === 'tests' && (
         <div className="space-y-5">
           <div className="bg-[#FCF9F4] dark:bg-[#191815] border border-[#DDD4C3] dark:border-[#2F2C27] rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <h2 className="font-display text-[19px] font-semibold flex items-center gap-2">
                 <GraduationCap className="w-5 h-5 text-[#FF6A00]" />
-                Tests &amp; Marks for {subject.name} ({subjectTests.length})
+                Tests &amp; Marks for {subject.name} ({subjectTestRecords.length + subjectTests.length})
               </h2>
-              <p className="text-[13px] text-[#665F54] dark:text-[#A9A193] mt-0.5">
-                Scheduled exams, syllabus scopes, recorded test scores, and test-prep tasks.
+              <p className="text-[13px] text-[#665F54] dark:text-[#A9A193] mt-0.5 tabular-nums">
+                {subjectTestStats.scoredTests} recorded scores
+                {subjectTestStats.averagePct !== null ? ` · ${subjectTestStats.averagePct}% avg` : ''}
+                {subjectTestStats.highestPct !== null ? ` · Best ${subjectTestStats.highestPct}%` : ''}
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
               <button
                 type="button"
-                onClick={() => onNavigateRoute('calendar', { subject: subject.id })}
+                onClick={() => onNavigateRoute('tests', { subject: subject.id })}
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 text-[13px] font-semibold bg-[#FF6A00] text-[#292723] rounded-xl"
               >
-                <Calendar className="w-3.5 h-3.5" />
+                <GraduationCap className="w-3.5 h-3.5" />
+                Open Tests &amp; Marks
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigateRoute('calendar', { subject: subject.id })}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-[13px] font-semibold border border-[#DDD4C3] dark:border-[#2F2C27] hover:border-[#FF6A00] rounded-xl"
+              >
+                <Calendar className="w-3.5 h-3.5 text-[#FF6A00]" />
                 Schedule Test
               </button>
               <button
@@ -905,16 +1046,41 @@ export function SubjectWorkspaceView({
                 <CheckSquare className="w-3.5 h-3.5 text-[#FF6A00]" />
                 Add Test Prep Task
               </button>
-              <button
-                type="button"
-                onClick={() => onNavigateRoute('ai', { subject: subject.id, mode: 'answer_review' })}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-[13px] font-semibold border border-[#DDD4C3] dark:border-[#2F2C27] hover:border-[#FF6A00] rounded-xl"
-              >
-                <Sparkles className="w-3.5 h-3.5 text-[#FF6A00]" />
-                Review Answer
-              </button>
             </div>
           </div>
+
+          {subjectTestRecords.length > 0 && (
+            <div className="bg-[#FCF9F4] dark:bg-[#191815] border border-[#DDD4C3] dark:border-[#2F2C27] rounded-2xl divide-y divide-[#DDD4C3]/70 dark:divide-[#2F2C27]">
+              {subjectTestRecords.map((t) => (
+                <div key={t.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <button
+                      type="button"
+                      onClick={() => onNavigateRoute('tests', { subject: subject.id, testId: t.id })}
+                      className="font-semibold text-[15px] hover:text-[#FF6A00] text-left"
+                    >
+                      {t.name}
+                    </button>
+                    <p className="text-[13px] text-[#665F54] dark:text-[#A9A193] mt-0.5 tabular-nums">
+                      {formatShortDate(t.date)} · {t.testType.replace(/_/g, ' ')}
+                      {t.weakTopics.length > 0 ? ` · Weak: ${t.weakTopics.slice(0, 3).join(', ')}` : ''}
+                    </p>
+                  </div>
+                  <div className="shrink-0">
+                    {t.marksObtained !== null && t.percentage !== null ? (
+                      <span className="font-display text-[17px] font-bold text-[#FF6A00] tabular-nums">
+                        {t.marksObtained}/{t.maxMarks} ({t.percentage}%)
+                      </span>
+                    ) : (
+                      <span className="text-[12px] font-semibold text-[#665F54] dark:text-[#A9A193]">
+                        Pending score
+                      </span>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
 
           {subjectTests.length === 0 ? (
             <div className="bg-[#FCF9F4] dark:bg-[#191815] border border-[#DDD4C3] dark:border-[#2F2C27] rounded-2xl p-8 text-center space-y-2">
@@ -1197,17 +1363,35 @@ export function SubjectWorkspaceView({
               <div className="flex justify-between"><dt>Session minutes</dt><dd className="font-bold">{formatMinutes(subjectSessionMinutes)}</dd></div>
             </dl>
           </div>
+          <div className="sm:col-span-2 lg:col-span-4 bg-[#FCF9F4] dark:bg-[#191815] border border-[#DDD4C3] dark:border-[#2F2C27] rounded-2xl p-5 grid grid-cols-2 sm:grid-cols-4 gap-4 tabular-nums">
+            <button type="button" onClick={() => onNavigateRoute('questions', { subject: subject.id })} className="text-left hover:text-[#FF6A00]">
+              <p className="text-[12px] text-[#665F54] dark:text-[#A9A193]">Questions</p>
+              <p className="font-display text-[22px] font-bold">{subjectQuestions.length}</p>
+            </button>
+            <button type="button" onClick={() => onNavigateRoute('questions', { subject: subject.id, tab: 'incorrect' })} className="text-left hover:text-[#FF6A00]">
+              <p className="text-[12px] text-[#665F54] dark:text-[#A9A193]">Incorrect queue</p>
+              <p className="font-display text-[22px] font-bold">{subjectIncorrectQuestions.length}</p>
+            </button>
+            <button type="button" onClick={() => onNavigateRoute('mistakes', { subject: subject.id })} className="text-left hover:text-[#FF6A00]">
+              <p className="text-[12px] text-[#665F54] dark:text-[#A9A193]">Open mistakes</p>
+              <p className="font-display text-[22px] font-bold">{subjectOpenMistakes.length}</p>
+            </button>
+            <button type="button" onClick={() => onNavigateRoute('tests', { subject: subject.id })} className="text-left hover:text-[#FF6A00]">
+              <p className="text-[12px] text-[#665F54] dark:text-[#A9A193]">Test avg</p>
+              <p className="font-display text-[22px] font-bold">{subjectTestStats.averagePct !== null ? `${subjectTestStats.averagePct}%` : '—'}</p>
+            </button>
+          </div>
           <div className="sm:col-span-2 lg:col-span-4 bg-[#FCF9F4] dark:bg-[#191815] border border-[#DDD4C3] dark:border-[#2F2C27] rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
-              <h4 className="text-sm font-bold text-[#292723] dark:text-[#F5F0E6]">Looking for holistic student analytics?</h4>
-              <p className="text-xs text-[#665F54] dark:text-[#A9A193] mt-0.5">Explore the comprehensive Parent &amp; Teacher Analytics Dashboard with test trends, heatmaps, and study velocities.</p>
+              <h4 className="text-sm font-bold text-[#292723] dark:text-[#F5F0E6]">Looking for full workspace analytics?</h4>
+              <p className="text-xs text-[#665F54] dark:text-[#A9A193] mt-0.5">Open Analytics for the overview bento and detailed report with filters, CSV export, and print view.</p>
             </div>
             <button
               type="button"
               onClick={() => onNavigateRoute('analytics')}
               className="px-4 py-2 rounded-xl bg-[#FF6A00] text-[#292723] text-xs font-semibold hover:bg-[#e55f00] transition-colors whitespace-nowrap shrink-0 self-start sm:self-auto"
             >
-              Open Analytics Dashboard
+              Open Analytics
             </button>
           </div>
         </div>

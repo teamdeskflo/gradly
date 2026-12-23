@@ -69,6 +69,10 @@ export interface RouteQuery {
   eventId?: string;
   sessionId?: string;
   revisionId?: string;
+  questionId?: string;
+  mistakeId?: string;
+  testId?: string;
+  collectionId?: string;
   code?: string;
 }
 
@@ -296,6 +300,18 @@ export function parseHashRoute(hash: string): AppRoute {
   const revisionId = params.get('revisionId');
   if (revisionId) query.revisionId = revisionId;
 
+  const questionId = params.get('questionId');
+  if (questionId) query.questionId = questionId;
+
+  const mistakeId = params.get('mistakeId');
+  if (mistakeId) query.mistakeId = mistakeId;
+
+  const testId = params.get('testId');
+  if (testId) query.testId = testId;
+
+  const collectionId = params.get('collectionId');
+  if (collectionId) query.collectionId = collectionId;
+
   const code = params.get('code') || params.get('invite');
   if (code) query.code = code;
 
@@ -349,6 +365,10 @@ export function buildHashUrl(page: AppPageId, query: RouteQuery = {}): string {
   if (query.eventId) params.set('eventId', query.eventId);
   if (query.sessionId) params.set('sessionId', query.sessionId);
   if (query.revisionId) params.set('revisionId', query.revisionId);
+  if (query.questionId) params.set('questionId', query.questionId);
+  if (query.mistakeId) params.set('mistakeId', query.mistakeId);
+  if (query.testId) params.set('testId', query.testId);
+  if (query.collectionId) params.set('collectionId', query.collectionId);
   if (query.code && query.code.trim()) params.set('code', query.code.trim());
 
   const qs = params.toString();

@@ -11,6 +11,7 @@ import {
   Clock,
   FileText,
   FolderOpen,
+  HelpCircle,
   Home,
   LayoutGrid,
   Link2,
@@ -28,7 +29,10 @@ import {
   X,
 } from 'lucide-react';
 import { NAV_ITEMS, type NavSectionId, type Workspace } from '../types/kmax';
+import type { InAppNotification } from '../types/assessment';
+import type { AppPageId, RouteQuery } from '../lib/router';
 import { GradlyLogo } from './GradlyLogo';
+import { NotificationsPopover } from './NotificationsPopover';
 
 export type SaveStatus = 'idle' | 'saving' | 'saved' | 'error';
 
@@ -67,6 +71,9 @@ interface AppShellProps {
   saveStatus: SaveStatus;
   onOpenSearch: () => void;
   onOpenQuickAdd: () => void;
+  onOpenShortcuts?: () => void;
+  notifications?: InAppNotification[];
+  onNavigateRoute?: (page: AppPageId, query?: RouteQuery) => void;
   breadcrumbLabel?: string;
   studioJobState?: 'idle' | 'running' | 'ready';
   onOpenReadyNotesDraft?: () => void;
@@ -91,6 +98,9 @@ export function AppShell({
   saveStatus,
   onOpenSearch,
   onOpenQuickAdd,
+  onOpenShortcuts,
+  notifications = [],
+  onNavigateRoute,
   breadcrumbLabel,
   studioJobState = 'idle',
   onOpenReadyNotesDraft,
@@ -527,12 +537,12 @@ export function AppShell({
             )}
           </div>
 
-          <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 print:hidden">
             <button
               type="button"
               onClick={onOpenSearch}
               aria-label="Search subjects, chapters, and sections"
-              className="inline-flex items-center gap-2 px-3.5 py-2 text-[13px] sm:text-[15px] font-medium text-[#292723] dark:text-[#F5F0E6] bg-[#FCF9F4] dark:bg-[#191815] hover:bg-[#EAE2D3] dark:hover:bg-[#24221E] border border-[#DDD4C3] dark:border-[#2F2C27] rounded-xl transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-2 px-3 py-2 text-[13px] sm:text-[15px] font-medium text-[#292723] dark:text-[#F5F0E6] bg-[#FCF9F4] dark:bg-[#191815] hover:bg-[#EAE2D3] dark:hover:bg-[#24221E] border border-[#DDD4C3] dark:border-[#2F2C27] rounded-xl transition-colors whitespace-nowrap shrink-0"
             >
               <Search className="w-4 h-4 shrink-0" />
               <span className="hidden md:inline">Search</span>
@@ -541,13 +551,34 @@ export function AppShell({
               </kbd>
             </button>
 
+            {onNavigateRoute && (
+              <NotificationsPopover
+                workspaceId={workspace.id}
+                notifications={notifications}
+                onNavigateRoute={onNavigateRoute}
+              />
+            )}
+
+            {onOpenShortcuts && (
+              <button
+                type="button"
+                onClick={onOpenShortcuts}
+                aria-label="Keyboard shortcuts"
+                title="Keyboard shortcuts (?)"
+                className="hidden sm:inline-flex p-2 text-[#292723] dark:text-[#F5F0E6] bg-[#FCF9F4] dark:bg-[#191815] hover:bg-[#EAE2D3] dark:hover:bg-[#24221E] border border-[#DDD4C3] dark:border-[#2F2C27] rounded-xl transition-colors shrink-0"
+              >
+                <HelpCircle className="w-4 h-4" />
+              </button>
+            )}
+
             <button
               type="button"
               onClick={onOpenQuickAdd}
               className="inline-flex items-center gap-1.5 px-3.5 sm:px-4 py-2 text-[13px] sm:text-[15px] font-medium text-[#292723] bg-[#FF6A00] hover:bg-[#e55f00] rounded-xl transition-colors whitespace-nowrap shrink-0"
             >
               <Plus className="w-4 h-4 stroke-[2.5] shrink-0" />
-              <span>Quick Add</span>
+              <span className="hidden sm:inline">Quick Add</span>
+              <span className="sm:hidden">Add</span>
             </button>
           </div>
         </header>
