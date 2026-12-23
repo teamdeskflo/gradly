@@ -23,6 +23,7 @@ import {
   createEmptyChecklist,
   type MilestoneKey,
   NOTES_AVAILABILITY_FLAGS,
+  type NotesFlagDefinition,
   type NotesFlagKey,
   type Section,
   type StarterSubjectPreset,
@@ -433,6 +434,7 @@ export async function updateSubject(
     color: string;
     categories: string[];
     checklistLabels: Partial<Record<MilestoneKey, string>>;
+    notesAvailabilityLabels: NotesFlagDefinition[];
     enabledMilestones: MilestoneKey[];
     order: number;
     enabled: boolean;
@@ -453,6 +455,16 @@ export async function updateSubject(
       if (typeof val === 'string') cleanLabels[k] = clip(val, 80);
     }
     payload.checklistLabels = cleanLabels;
+  }
+  if (updates.notesAvailabilityLabels !== undefined) {
+    payload.notesAvailabilityLabels = updates.notesAvailabilityLabels
+      .slice(0, 12)
+      .map((item) => ({
+        key: sanitizeIdPart(item.key).slice(0, 60) || `custom_${Date.now()}`,
+        label: clip(item.label, 120) || 'Custom item',
+        shortLabel: clip(item.shortLabel, 30) || 'Custom',
+        description: clip(item.description, 240),
+      }));
   }
   if (updates.enabledMilestones !== undefined) {
     const clean = updates.enabledMilestones.filter((k) => ALL_MILESTONE_KEYS.includes(k));
@@ -813,16 +825,66 @@ export async function toggleChapterMilestone(
   }
 }
 
+export async function toggleChapterGroupMilestones(
+  chapter: Chapter,
+  subject: Subject | undefined,
+  keys: MilestoneKey[],
+  value: boolean
+): Promise<void> {
+  const nextChecklist: Record<MilestoneKey, boolean> = {
+    ...createEmptyChecklist(),
+    ...chapter.checklist,
+  };
+  for (const k of keys) {
+    nextChecklist[k] = value;
+  }
+  const progress = calculateChapterProgress({ ...chapter, checklist: nextChecklist }, subject);
+  const nextStatus = chapter.statusManualOverride ? chapter.status : deriveAutoStatus(progress);
+
+  try {
+    await updateDoc(doc(db, 'chapters', chapter.id), {
+      checklist: nextChecklist,
+      status: nextStatus,
+      statusManualOverride: chapter.statusManualOverride,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `chapters/${chapter.id}`);
+  }
+}
+
+const STANDARD_NOTES_FLAG_KEYS = new Set<string>([
+  'softCopyNotes',
+  'hardCopyNotes',
+  'textbookPdfAvailable',
+  'questionBankAvailable',
+  'handwrittenNotesAvailable',
+  'printableVersionAvailable',
+]);
+
 export async function toggleChapterNotesFlag(
   chapter: Chapter,
-  field: NotesFlagKey,
+  field: NotesFlagKey | string,
   value: boolean
 ): Promise<void> {
   try {
-    await updateDoc(doc(db, 'chapters', chapter.id), {
-      [field]: value,
-      updatedAt: serverTimestamp(),
-    });
+    if (STANDARD_NOTES_FLAG_KEYS.has(field)) {
+      await updateDoc(doc(db, 'chapters', chapter.id), {
+        [field]: value,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      const safeKey = sanitizeIdPart(field).slice(0, 60);
+      if (!safeKey) return;
+      const nextCustom: Record<string, boolean> = {
+        ...(chapter.customNotesFlags ?? {}),
+        [safeKey]: value,
+      };
+      await updateDoc(doc(db, 'chapters', chapter.id), {
+        customNotesFlags: nextCustom,
+        updatedAt: serverTimestamp(),
+      });
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `chapters/${chapter.id}`);
   }

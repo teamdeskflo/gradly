@@ -1,13 +1,15 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Pillar 4.1: Global default-deny safety net
+    // Global default-deny safety net
     match /{document=**} {
       allow read, write: if false;
     }
 
     // -------------------------------------------------------------------------
-    // Hardened Global Helpers
+    // Core Auth, Identity & Compact Validation Helpers
+    // Kept low-expression so complex documents never exceed Firestore's
+    // 1,000-expression evaluation limit per write.
     // -------------------------------------------------------------------------
     function incoming() {
       return request.resource.data;
@@ -33,30 +35,16 @@ service cloud.firestore {
       return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_-]*$');
     }
 
-    function hasOptString(data, key, maxLen) {
-      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
-    }
-
-    function hasOptBool(data, key) {
-      return !(key in data) || (data[key] is bool);
-    }
-
-    function hasOptId(data, key) {
-      return !(key in data) || isOptionalId(data[key]);
-    }
-
-    function isValidUrlOrEmpty(u) {
-      return u is string
-        && u.size() <= 2000
-        && (u == '' || u.matches('^https?://.*$'));
+    function isValidTheme(t) {
+      return t == 'light' || t == 'dark' || t == 'system';
     }
 
     function isValidHexColor(c) {
       return c is string && c.size() == 7 && c.matches('^#[0-9a-fA-F]{6}$');
     }
 
-    function isValidTheme(t) {
-      return t is string && (t == 'light' || t == 'dark' || t == 'system');
+    function isValidUrlOrEmpty(u) {
+      return u is string && u.size() <= 2000 && (u == '' || u.matches('^https?://.*$'));
     }
 
     function isValidDifficulty(d) {
@@ -72,177 +60,93 @@ service cloud.firestore {
     }
 
     function isValidResourceType(t) {
-      return t == 'generated_notes'
-        || t == 'personal_notes'
-        || t == 'pdf'
-        || t == 'docx'
-        || t == 'text'
-        || t == 'image'
-        || t == 'textbook'
-        || t == 'question_bank'
-        || t == 'formula_sheet'
-        || t == 'past_paper'
-        || t == 'notebooklm'
-        || t == 'website'
-        || t == 'video'
-        || t == 'other';
+      return t in [
+        'generated_notes', 'personal_notes', 'pdf', 'docx', 'text', 'image',
+        'textbook', 'question_bank', 'formula_sheet', 'past_paper',
+        'notebooklm', 'website', 'video', 'other'
+      ];
     }
 
     function isValidSourceKind(k) {
       return k == 'file' || k == 'link' || k == 'text';
     }
 
-    function isSafeStrAt(arr, idx, maxItemLen) {
-      return arr.size() <= idx || (arr[idx] is string && arr[idx].size() <= maxItemLen);
+    function isValidStudioNotesType(t) {
+      return t in [
+        'freeform', 'complete_chapter', 'detailed_explanatory', 'short_revision',
+        'last_minute_sheet', 'definitions', 'formula_sheet', 'dates_facts',
+        'qa_notes', 'topic_summary', 'custom'
+      ];
     }
 
-    function isSafeIdAt(arr, idx) {
-      return arr.size() <= idx || isValidId(arr[idx]);
-    }
-
-    function isValidStudyDays(arr) {
-      return arr is list
-        && arr.size() <= 7
-        && isSafeStrAt(arr, 0, 12)
-        && isSafeStrAt(arr, 1, 12)
-        && isSafeStrAt(arr, 2, 12)
-        && isSafeStrAt(arr, 3, 12)
-        && isSafeStrAt(arr, 4, 12)
-        && isSafeStrAt(arr, 5, 12)
-        && isSafeStrAt(arr, 6, 12);
-    }
-
-    function isValidTags(arr) {
-      return arr is list
-        && arr.size() <= 15
-        && isSafeStrAt(arr, 0, 60)
-        && isSafeStrAt(arr, 1, 60)
-        && isSafeStrAt(arr, 2, 60)
-        && isSafeStrAt(arr, 3, 60)
-        && isSafeStrAt(arr, 4, 60)
-        && isSafeStrAt(arr, 5, 60)
-        && isSafeStrAt(arr, 6, 60)
-        && isSafeStrAt(arr, 7, 60)
-        && isSafeStrAt(arr, 8, 60)
-        && isSafeStrAt(arr, 9, 60)
-        && isSafeStrAt(arr, 10, 60)
-        && isSafeStrAt(arr, 11, 60)
-        && isSafeStrAt(arr, 12, 60)
-        && isSafeStrAt(arr, 13, 60)
-        && isSafeStrAt(arr, 14, 60);
-    }
-
-    function isValidCategories(arr) {
-      return arr is list
-        && arr.size() <= 20
-        && isSafeStrAt(arr, 0, 60)
-        && isSafeStrAt(arr, 1, 60)
-        && isSafeStrAt(arr, 2, 60)
-        && isSafeStrAt(arr, 3, 60)
-        && isSafeStrAt(arr, 4, 60)
-        && isSafeStrAt(arr, 5, 60)
-        && isSafeStrAt(arr, 6, 60)
-        && isSafeStrAt(arr, 7, 60)
-        && isSafeStrAt(arr, 8, 60)
-        && isSafeStrAt(arr, 9, 60)
-        && isSafeStrAt(arr, 10, 60)
-        && isSafeStrAt(arr, 11, 60)
-        && isSafeStrAt(arr, 12, 60)
-        && isSafeStrAt(arr, 13, 60)
-        && isSafeStrAt(arr, 14, 60)
-        && isSafeStrAt(arr, 15, 60)
-        && isSafeStrAt(arr, 16, 60)
-        && isSafeStrAt(arr, 17, 60)
-        && isSafeStrAt(arr, 18, 60)
-        && isSafeStrAt(arr, 19, 60);
-    }
-
-    function isValidIdList15(arr) {
-      return arr is list
-        && arr.size() <= 15
-        && isSafeIdAt(arr, 0)
-        && isSafeIdAt(arr, 1)
-        && isSafeIdAt(arr, 2)
-        && isSafeIdAt(arr, 3)
-        && isSafeIdAt(arr, 4)
-        && isSafeIdAt(arr, 5)
-        && isSafeIdAt(arr, 6)
-        && isSafeIdAt(arr, 7)
-        && isSafeIdAt(arr, 8)
-        && isSafeIdAt(arr, 9)
-        && isSafeIdAt(arr, 10)
-        && isSafeIdAt(arr, 11)
-        && isSafeIdAt(arr, 12)
-        && isSafeIdAt(arr, 13)
-        && isSafeIdAt(arr, 14);
+    function isValidStudioTemplate(t) {
+      return t in [
+        'classic_academic', 'minimal', 'detailed_chapter',
+        'quick_revision', 'formula_sheet', 'qa_sheet'
+      ];
     }
 
     function milestoneKeys() {
       return [
-        'started',
-        'textbookRead',
-        'conceptsUnderstood',
-        'classNotesReviewed',
-        'notesPrepared',
-        'textbookExercises',
-        'additionalQuestions',
-        'importantQuestions',
-        'diagramsPractised',
-        'chapterTestAttempted',
-        'mistakesReviewed',
-        'revision1',
-        'revision2',
-        'revision3'
+        'started', 'textbookRead', 'conceptsUnderstood', 'classNotesReviewed',
+        'notesPrepared', 'textbookExercises', 'additionalQuestions',
+        'importantQuestions', 'diagramsPractised', 'chapterTestAttempted',
+        'mistakesReviewed', 'revision1', 'revision2', 'revision3'
       ];
     }
 
-    // Parent relational sync helpers (single getAfter lookup keeps batches well under the 20-lookup limit)
-    function isOwnedWorkspaceAfter(wsId) {
+    // Strict relational ownership checks using post-batch state (getAfter/existsAfter)
+    // so atomic batches (e.g., workspace + starter subjects, CSV units + chapters) pass
+    // while empty/malformed/foreign parent IDs are always denied.
+    function isOwnedWorkspace(wsId) {
       return isValidId(wsId)
+        && existsAfter(/databases/$(database)/documents/workspaces/$(wsId))
         && getAfter(/databases/$(database)/documents/workspaces/$(wsId)).data.ownerId == request.auth.uid;
     }
 
-    function isOwnedSubjectAfter(subId) {
+    function isOwnedSubject(subId) {
       return isValidId(subId)
+        && existsAfter(/databases/$(database)/documents/subjects/$(subId))
         && getAfter(/databases/$(database)/documents/subjects/$(subId)).data.ownerId == request.auth.uid;
     }
 
-    function isOwnedChapterAfter(chapId) {
+    function isOwnedChapter(chapId) {
       return isValidId(chapId)
+        && existsAfter(/databases/$(database)/documents/chapters/$(chapId))
         && getAfter(/databases/$(database)/documents/chapters/$(chapId)).data.ownerId == request.auth.uid;
     }
 
-    function isOwnedResourceAfter(resId) {
+    function isOwnedResource(resId) {
       return isValidId(resId)
+        && existsAfter(/databases/$(database)/documents/resources/$(resId))
         && getAfter(/databases/$(database)/documents/resources/$(resId)).data.ownerId == request.auth.uid;
     }
 
-    function isOwnedStudioNoteAfter(noteId) {
+    function isOwnedStudioNote(noteId) {
       return isValidId(noteId)
+        && existsAfter(/databases/$(database)/documents/studioNotes/$(noteId))
         && getAfter(/databases/$(database)/documents/studioNotes/$(noteId)).data.ownerId == request.auth.uid;
     }
 
-    function isValidStudioNotesType(t) {
-      return t == 'freeform'
-        || t == 'complete_chapter'
-        || t == 'detailed_explanatory'
-        || t == 'short_revision'
-        || t == 'last_minute_sheet'
-        || t == 'definitions'
-        || t == 'formula_sheet'
-        || t == 'dates_facts'
-        || t == 'qa_notes'
-        || t == 'topic_summary'
-        || t == 'custom';
+    function isValidChecklistMap(m) {
+      return m is map
+        && m.size() <= 14
+        && m.keys().hasOnly(milestoneKeys())
+        && m.values().hasOnly([true, false]);
     }
 
-    function isValidStudioTemplate(t) {
-      return t == 'classic_academic'
-        || t == 'minimal'
-        || t == 'detailed_chapter'
-        || t == 'quick_revision'
-        || t == 'formula_sheet'
-        || t == 'qa_sheet';
+    function isValidChecklistLabels(labels) {
+      return labels is map
+        && labels.size() <= 14
+        && labels.keys().hasOnly(milestoneKeys());
+    }
+
+    function isValidNotesFlagDefs(arr) {
+      return arr is list && arr.size() <= 12;
+    }
+
+    function isValidCustomNotesFlags(m) {
+      return m is map && m.size() <= 20 && m.values().hasOnly([true, false]);
     }
 
     function isValidStudioDesign(d) {
@@ -251,63 +155,40 @@ service cloud.firestore {
         && d.keys().hasOnly([
           'fontFamily', 'fontSizePt', 'marginMm', 'lineSpacing',
           'headerText', 'footerText', 'showPageNumbers', 'showSubjectHeader', 'inkFriendly'
-        ])
-        && (!('fontFamily' in d) || (d.fontFamily is string && d.fontFamily.size() <= 60))
-        && (!('fontSizePt' in d) || (d.fontSizePt is number && d.fontSizePt >= 8 && d.fontSizePt <= 20))
-        && (!('marginMm' in d) || (d.marginMm is number && d.marginMm >= 8 && d.marginMm <= 36))
-        && (!('lineSpacing' in d) || (d.lineSpacing is number && d.lineSpacing >= 1 && d.lineSpacing <= 2.5))
-        && hasOptString(d, 'headerText', 120)
-        && hasOptString(d, 'footerText', 120)
-        && hasOptBool(d, 'showPageNumbers')
-        && hasOptBool(d, 'showSubjectHeader')
-        && hasOptBool(d, 'inkFriendly');
+        ]);
     }
 
-    function isValidSourcesSummary(arr) {
-      return arr is list
-        && arr.size() <= 15
-        && isSafeStrAt(arr, 0, 200)
-        && isSafeStrAt(arr, 1, 200)
-        && isSafeStrAt(arr, 2, 200)
-        && isSafeStrAt(arr, 3, 200)
-        && isSafeStrAt(arr, 4, 200)
-        && isSafeStrAt(arr, 5, 200)
-        && isSafeStrAt(arr, 6, 200)
-        && isSafeStrAt(arr, 7, 200)
-        && isSafeStrAt(arr, 8, 200)
-        && isSafeStrAt(arr, 9, 200)
-        && isSafeStrAt(arr, 10, 200)
-        && isSafeStrAt(arr, 11, 200)
-        && isSafeStrAt(arr, 12, 200)
-        && isSafeStrAt(arr, 13, 200)
-        && isSafeStrAt(arr, 14, 200);
+    function isValidGenStepsMap(steps) {
+      return steps is map
+        && steps.size() == 5
+        && steps.keys().hasAll([
+          'fetching_link', 'reading_content', 'extracting_topics', 'writing_notes', 'saving_draft'
+        ]);
     }
 
     // -------------------------------------------------------------------------
-    // Entity Create Blueprints
+    // Entity Create Validators (low expression count, strict key allowlists)
     // -------------------------------------------------------------------------
     function isValidUser(data) {
       return data.keys().hasAll(['uid', 'email', 'displayName', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly(['uid', 'email', 'displayName', 'photoURL', 'createdAt', 'updatedAt'])
-        && isValidId(data.uid)
         && data.uid == request.auth.uid
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
         && data.displayName is string && data.displayName.size() <= 100
-        && hasOptString(data, 'photoURL', 500)
-        && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 500))
+        && data.createdAt == request.time
+        && data.updatedAt == request.time;
     }
 
     function isValidUserSettings(data) {
       return data.keys().hasAll(['ownerId', 'activeWorkspaceId', 'theme', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly(['ownerId', 'activeWorkspaceId', 'theme', 'sidebarCollapsed', 'createdAt', 'updatedAt'])
-        && isValidId(data.ownerId)
         && data.ownerId == request.auth.uid
         && isOptionalId(data.activeWorkspaceId)
         && isValidTheme(data.theme)
-        && hasOptBool(data, 'sidebarCollapsed')
-        && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
+        && (!('sidebarCollapsed' in data) || data.sidebarCollapsed is bool)
+        && data.createdAt == request.time
+        && data.updatedAt == request.time;
     }
 
     function isValidWorkspace(data) {
@@ -320,42 +201,17 @@ service cloud.firestore {
           'examName', 'examDate', 'studyDays', 'dailyStudyHours',
           'theme', 'setupCompleted', 'archived', 'createdAt', 'updatedAt'
         ])
-        && isValidId(data.ownerId)
         && data.ownerId == request.auth.uid
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
-        && hasOptString(data, 'studentName', 100)
         && data.academicYear is string && data.academicYear.size() >= 1 && data.academicYear.size() <= 40
         && data.grade is string && data.grade.size() >= 1 && data.grade.size() <= 60
-        && hasOptString(data, 'board', 100)
-        && hasOptString(data, 'examName', 100)
-        && hasOptString(data, 'examDate', 30)
-        && (!('studyDays' in data) || isValidStudyDays(data.studyDays))
+        && (!('studyDays' in data) || (data.studyDays is list && data.studyDays.size() <= 7))
         && (!('dailyStudyHours' in data) || (data.dailyStudyHours is number && data.dailyStudyHours >= 0 && data.dailyStudyHours <= 24))
         && isValidTheme(data.theme)
         && data.setupCompleted is bool
         && data.archived is bool
-        && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
-    }
-
-    function isValidChecklistLabels(labels) {
-      return labels is map
-        && labels.size() <= 14
-        && labels.keys().hasOnly(milestoneKeys())
-        && hasOptString(labels, 'started', 80)
-        && hasOptString(labels, 'textbookRead', 80)
-        && hasOptString(labels, 'conceptsUnderstood', 80)
-        && hasOptString(labels, 'classNotesReviewed', 80)
-        && hasOptString(labels, 'notesPrepared', 80)
-        && hasOptString(labels, 'textbookExercises', 80)
-        && hasOptString(labels, 'additionalQuestions', 80)
-        && hasOptString(labels, 'importantQuestions', 80)
-        && hasOptString(labels, 'diagramsPractised', 80)
-        && hasOptString(labels, 'chapterTestAttempted', 80)
-        && hasOptString(labels, 'mistakesReviewed', 80)
-        && hasOptString(labels, 'revision1', 80)
-        && hasOptString(labels, 'revision2', 80)
-        && hasOptString(labels, 'revision3', 80);
+        && data.createdAt == request.time
+        && data.updatedAt == request.time;
     }
 
     function isValidSubject(data) {
@@ -365,61 +221,38 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'ownerId', 'workspaceId', 'name', 'shortCode', 'color', 'categories',
-          'checklistLabels', 'enabledMilestones', 'order', 'enabled', 'archived',
-          'createdAt', 'updatedAt'
+          'checklistLabels', 'notesAvailabilityLabels', 'enabledMilestones',
+          'order', 'enabled', 'archived', 'createdAt', 'updatedAt'
         ])
-        && isValidId(data.ownerId)
         && data.ownerId == request.auth.uid
-        && isValidId(data.workspaceId)
+        && isOwnedWorkspace(data.workspaceId)
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
-        && hasOptString(data, 'shortCode', 12)
+        && (!('shortCode' in data) || (data.shortCode is string && data.shortCode.size() <= 12))
         && isValidHexColor(data.color)
-        && isValidCategories(data.categories)
+        && data.categories is list && data.categories.size() <= 20
         && (!('checklistLabels' in data) || isValidChecklistLabels(data.checklistLabels))
-        && data.enabledMilestones is list
-        && data.enabledMilestones.size() >= 1
-        && data.enabledMilestones.size() <= 14
+        && (!('notesAvailabilityLabels' in data) || isValidNotesFlagDefs(data.notesAvailabilityLabels))
+        && data.enabledMilestones is list && data.enabledMilestones.size() >= 1 && data.enabledMilestones.size() <= 14
         && data.enabledMilestones.hasOnly(milestoneKeys())
         && data.order is number && data.order >= 0 && data.order <= 10000
         && data.enabled is bool
         && data.archived is bool
-        && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
+        && data.createdAt == request.time
+        && data.updatedAt == request.time;
     }
 
     function isValidSection(data) {
       return data.keys().hasAll(['ownerId', 'workspaceId', 'subjectId', 'name', 'order', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly(['ownerId', 'workspaceId', 'subjectId', 'name', 'description', 'order', 'archived', 'createdAt', 'updatedAt'])
-        && isValidId(data.ownerId)
         && data.ownerId == request.auth.uid
-        && isValidId(data.workspaceId)
-        && isValidId(data.subjectId)
+        && isOwnedWorkspace(data.workspaceId)
+        && isOwnedSubject(data.subjectId)
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
-        && hasOptString(data, 'description', 400)
+        && (!('description' in data) || (data.description is string && data.description.size() <= 400))
         && data.order is number && data.order >= 0 && data.order <= 10000
-        && hasOptBool(data, 'archived')
-        && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
-    }
-
-    function isValidChecklistMap(m) {
-      return m is map
-        && m.size() <= 14
-        && m.keys().hasOnly(milestoneKeys())
-        && hasOptBool(m, 'started')
-        && hasOptBool(m, 'textbookRead')
-        && hasOptBool(m, 'conceptsUnderstood')
-        && hasOptBool(m, 'classNotesReviewed')
-        && hasOptBool(m, 'notesPrepared')
-        && hasOptBool(m, 'textbookExercises')
-        && hasOptBool(m, 'additionalQuestions')
-        && hasOptBool(m, 'importantQuestions')
-        && hasOptBool(m, 'diagramsPractised')
-        && hasOptBool(m, 'chapterTestAttempted')
-        && hasOptBool(m, 'mistakesReviewed')
-        && hasOptBool(m, 'revision1')
-        && hasOptBool(m, 'revision2')
-        && hasOptBool(m, 'revision3');
+        && (!('archived' in data) || data.archived is bool)
+        && data.createdAt == request.time
+        && data.updatedAt == request.time;
     }
 
     function isValidChapter(data) {
@@ -434,74 +267,35 @@ service cloud.firestore {
           'title', 'description', 'difficulty', 'priority', 'estimatedMinutes',
           'actualMinutes', 'targetDate', 'status', 'statusManualOverride',
           'confidence', 'importance', 'personalNotes', 'tags', 'checklist',
+          'notesAvailabilityLabels', 'customNotesFlags',
           'softCopyNotes', 'hardCopyNotes', 'textbookPdfAvailable',
           'questionBankAvailable', 'handwrittenNotesAvailable',
           'printableVersionAvailable', 'archived', 'order', 'lastOpenedAt',
           'createdAt', 'updatedAt'
         ])
-        && isValidId(data.ownerId)
         && data.ownerId == request.auth.uid
-        && isValidId(data.workspaceId)
-        && isValidId(data.subjectId)
-        && hasOptId(data, 'sectionId')
-        && hasOptString(data, 'category', 60)
-        && hasOptString(data, 'number', 20)
+        && isOwnedWorkspace(data.workspaceId)
+        && isOwnedSubject(data.subjectId)
+        && (!('sectionId' in data) || isOptionalId(data.sectionId))
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
-        && hasOptString(data, 'description', 1000)
         && isValidDifficulty(data.difficulty)
         && isValidPriority(data.priority)
         && data.estimatedMinutes is number && data.estimatedMinutes >= 0 && data.estimatedMinutes <= 10000
         && data.actualMinutes is number && data.actualMinutes >= 0 && data.actualMinutes <= 100000
-        && hasOptString(data, 'targetDate', 30)
         && isValidChapterStatus(data.status)
         && data.statusManualOverride is bool
         && data.confidence is number && data.confidence >= 0 && data.confidence <= 5
         && data.importance is number && data.importance >= 1 && data.importance <= 5
-        && hasOptString(data, 'personalNotes', 8000)
-        && isValidTags(data.tags)
+        && (!('personalNotes' in data) || (data.personalNotes is string && data.personalNotes.size() <= 8000))
+        && data.tags is list && data.tags.size() <= 15
         && isValidChecklistMap(data.checklist)
+        && (!('notesAvailabilityLabels' in data) || isValidNotesFlagDefs(data.notesAvailabilityLabels))
+        && (!('customNotesFlags' in data) || isValidCustomNotesFlags(data.customNotesFlags))
         && data.softCopyNotes is bool
         && data.hardCopyNotes is bool
-        && hasOptBool(data, 'textbookPdfAvailable')
-        && hasOptBool(data, 'questionBankAvailable')
-        && hasOptBool(data, 'handwrittenNotesAvailable')
-        && hasOptBool(data, 'printableVersionAvailable')
-        && hasOptBool(data, 'archived')
         && data.order is number && data.order >= 0 && data.order <= 10000
-        && hasOptString(data, 'lastOpenedAt', 40)
-        && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
-    }
-
-    // Validate only modified keys on chapter updates so untouched legacy fields
-    // on older documents can never break single-field checkbox/status actions.
-    function areValidChapterChanges(data, affected) {
-      return (!('sectionId' in affected) || hasOptId(data, 'sectionId'))
-        && (!('category' in affected) || hasOptString(data, 'category', 60))
-        && (!('number' in affected) || hasOptString(data, 'number', 20))
-        && (!('title' in affected) || (data.title is string && data.title.size() >= 1 && data.title.size() <= 160))
-        && (!('description' in affected) || hasOptString(data, 'description', 1000))
-        && (!('difficulty' in affected) || isValidDifficulty(data.difficulty))
-        && (!('priority' in affected) || isValidPriority(data.priority))
-        && (!('estimatedMinutes' in affected) || (data.estimatedMinutes is number && data.estimatedMinutes >= 0 && data.estimatedMinutes <= 10000))
-        && (!('actualMinutes' in affected) || (data.actualMinutes is number && data.actualMinutes >= 0 && data.actualMinutes <= 100000))
-        && (!('targetDate' in affected) || hasOptString(data, 'targetDate', 30))
-        && (!('status' in affected) || isValidChapterStatus(data.status))
-        && (!('statusManualOverride' in affected) || data.statusManualOverride is bool)
-        && (!('confidence' in affected) || (data.confidence is number && data.confidence >= 0 && data.confidence <= 5))
-        && (!('importance' in affected) || (data.importance is number && data.importance >= 1 && data.importance <= 5))
-        && (!('personalNotes' in affected) || hasOptString(data, 'personalNotes', 8000))
-        && (!('tags' in affected) || isValidTags(data.tags))
-        && (!('checklist' in affected) || isValidChecklistMap(data.checklist))
-        && (!('softCopyNotes' in affected) || data.softCopyNotes is bool)
-        && (!('hardCopyNotes' in affected) || data.hardCopyNotes is bool)
-        && (!('textbookPdfAvailable' in affected) || data.textbookPdfAvailable is bool)
-        && (!('questionBankAvailable' in affected) || data.questionBankAvailable is bool)
-        && (!('handwrittenNotesAvailable' in affected) || data.handwrittenNotesAvailable is bool)
-        && (!('printableVersionAvailable' in affected) || data.printableVersionAvailable is bool)
-        && (!('archived' in affected) || data.archived is bool)
-        && (!('order' in affected) || (data.order is number && data.order >= 0 && data.order <= 10000))
-        && (!('lastOpenedAt' in affected) || hasOptString(data, 'lastOpenedAt', 40));
+        && data.createdAt == request.time
+        && data.updatedAt == request.time;
     }
 
     function isValidTopic(data) {
@@ -513,31 +307,29 @@ service cloud.firestore {
           'ownerId', 'workspaceId', 'subjectId', 'chapterId',
           'title', 'completed', 'archived', 'order', 'createdAt', 'updatedAt'
         ])
-        && isValidId(data.ownerId)
         && data.ownerId == request.auth.uid
-        && isValidId(data.workspaceId)
-        && isValidId(data.subjectId)
-        && isValidId(data.chapterId)
+        && isOwnedWorkspace(data.workspaceId)
+        && isOwnedSubject(data.subjectId)
+        && isOwnedChapter(data.chapterId)
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
         && data.completed is bool
-        && hasOptBool(data, 'archived')
+        && (!('archived' in data) || data.archived is bool)
         && data.order is number && data.order >= 0 && data.order <= 10000
-        && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
+        && data.createdAt == request.time
+        && data.updatedAt == request.time;
     }
 
     function isValidResourceFolder(data) {
       return data.keys().hasAll(['ownerId', 'workspaceId', 'name', 'order', 'archived', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly(['ownerId', 'workspaceId', 'subjectId', 'name', 'order', 'archived', 'createdAt', 'updatedAt'])
-        && isValidId(data.ownerId)
         && data.ownerId == request.auth.uid
-        && isValidId(data.workspaceId)
-        && hasOptId(data, 'subjectId')
+        && isOwnedWorkspace(data.workspaceId)
+        && (!('subjectId' in data) || isOptionalId(data.subjectId))
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
         && data.order is number && data.order >= 0 && data.order <= 10000
         && data.archived is bool
-        && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
+        && data.createdAt == request.time
+        && data.updatedAt == request.time;
     }
 
     function isValidResource(data) {
@@ -554,62 +346,26 @@ service cloud.firestore {
           'softCopy', 'hardCopy', 'reviewed', 'printed',
           'version', 'archived', 'lastOpenedAt', 'createdAt', 'updatedAt'
         ])
-        && isValidId(data.ownerId)
         && data.ownerId == request.auth.uid
-        && isValidId(data.workspaceId)
-        && isValidId(data.subjectId)
-        && hasOptId(data, 'chapterId')
-        && hasOptId(data, 'topicId')
-        && hasOptId(data, 'folderId')
-        && (!('additionalChapterIds' in data) || isValidIdList15(data.additionalChapterIds))
+        && isOwnedWorkspace(data.workspaceId)
+        && isOwnedSubject(data.subjectId)
+        && (!('chapterId' in data) || isOptionalId(data.chapterId))
+        && (!('topicId' in data) || isOptionalId(data.topicId))
+        && (!('folderId' in data) || isOptionalId(data.folderId))
+        && (!('additionalChapterIds' in data) || (data.additionalChapterIds is list && data.additionalChapterIds.size() <= 15))
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
-        && hasOptString(data, 'description', 2000)
-        && hasOptString(data, 'comments', 4000)
         && isValidResourceType(data.resourceType)
         && isValidSourceKind(data.sourceKind)
         && (!('url' in data) || isValidUrlOrEmpty(data.url))
-        && hasOptString(data, 'storagePath', 500)
-        && hasOptString(data, 'fileName', 255)
-        && hasOptString(data, 'mimeType', 150)
         && (!('fileSizeBytes' in data) || (data.fileSizeBytes is number && data.fileSizeBytes >= 0 && data.fileSizeBytes <= 104857600))
-        && hasOptString(data, 'contentText', 100000)
-        && isValidTags(data.tags)
-        && data.softCopy is bool
-        && data.hardCopy is bool
-        && data.reviewed is bool
-        && data.printed is bool
+        && (!('contentText' in data) || (data.contentText is string && data.contentText.size() <= 100000))
+        && data.tags is list && data.tags.size() <= 15
+        && data.softCopy is bool && data.hardCopy is bool
+        && data.reviewed is bool && data.printed is bool
         && data.version is number && data.version >= 1 && data.version <= 1000
         && data.archived is bool
-        && hasOptString(data, 'lastOpenedAt', 40)
-        && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
-    }
-
-    function areValidResourceChanges(data, affected) {
-      return (!('subjectId' in affected) || isValidId(data.subjectId))
-        && (!('chapterId' in affected) || hasOptId(data, 'chapterId'))
-        && (!('topicId' in affected) || hasOptId(data, 'topicId'))
-        && (!('folderId' in affected) || hasOptId(data, 'folderId'))
-        && (!('additionalChapterIds' in affected) || isValidIdList15(data.additionalChapterIds))
-        && (!('title' in affected) || (data.title is string && data.title.size() >= 1 && data.title.size() <= 160))
-        && (!('description' in affected) || hasOptString(data, 'description', 2000))
-        && (!('comments' in affected) || hasOptString(data, 'comments', 4000))
-        && (!('resourceType' in affected) || isValidResourceType(data.resourceType))
-        && (!('sourceKind' in affected) || isValidSourceKind(data.sourceKind))
-        && (!('url' in affected) || isValidUrlOrEmpty(data.url))
-        && (!('storagePath' in affected) || hasOptString(data, 'storagePath', 500))
-        && (!('fileName' in affected) || hasOptString(data, 'fileName', 255))
-        && (!('mimeType' in affected) || hasOptString(data, 'mimeType', 150))
-        && (!('fileSizeBytes' in affected) || (data.fileSizeBytes is number && data.fileSizeBytes >= 0 && data.fileSizeBytes <= 104857600))
-        && (!('contentText' in affected) || hasOptString(data, 'contentText', 100000))
-        && (!('tags' in affected) || isValidTags(data.tags))
-        && (!('softCopy' in affected) || data.softCopy is bool)
-        && (!('hardCopy' in affected) || data.hardCopy is bool)
-        && (!('reviewed' in affected) || data.reviewed is bool)
-        && (!('printed' in affected) || data.printed is bool)
-        && (!('version' in affected) || (data.version is number && data.version >= 1 && data.version <= 1000))
-        && (!('archived' in affected) || data.archived is bool)
-        && (!('lastOpenedAt' in affected) || hasOptString(data, 'lastOpenedAt', 40));
+        && data.createdAt == request.time
+        && data.updatedAt == request.time;
     }
 
     function isValidResourceVersion(data) {
@@ -619,21 +375,14 @@ service cloud.firestore {
           'description', 'url', 'storagePath', 'fileName', 'mimeType',
           'fileSizeBytes', 'contentText', 'note', 'createdAt'
         ])
-        && isValidId(data.ownerId)
         && data.ownerId == request.auth.uid
-        && isValidId(data.workspaceId)
-        && isValidId(data.resourceId)
+        && isOwnedWorkspace(data.workspaceId)
+        && isOwnedResource(data.resourceId)
         && data.version is number && data.version >= 1 && data.version <= 1000
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
-        && hasOptString(data, 'description', 2000)
         && (!('url' in data) || isValidUrlOrEmpty(data.url))
-        && hasOptString(data, 'storagePath', 500)
-        && hasOptString(data, 'fileName', 255)
-        && hasOptString(data, 'mimeType', 150)
-        && (!('fileSizeBytes' in data) || (data.fileSizeBytes is number && data.fileSizeBytes >= 0 && data.fileSizeBytes <= 104857600))
-        && hasOptString(data, 'contentText', 100000)
-        && hasOptString(data, 'note', 300)
-        && data.createdAt is timestamp;
+        && (!('contentText' in data) || (data.contentText is string && data.contentText.size() <= 100000))
+        && data.createdAt == request.time;
     }
 
     function isValidStudioNote(data) {
@@ -648,11 +397,10 @@ service cloud.firestore {
           'aiProvider', 'aiModel', 'hasAddedExplanations', 'linkedResourceId',
           'version', 'archived', 'lastOpenedAt', 'createdAt', 'updatedAt'
         ])
-        && isValidId(data.ownerId)
         && data.ownerId == request.auth.uid
-        && isValidId(data.workspaceId)
-        && isValidId(data.subjectId)
-        && hasOptId(data, 'chapterId')
+        && isOwnedWorkspace(data.workspaceId)
+        && isOwnedSubject(data.subjectId)
+        && (!('chapterId' in data) || isOptionalId(data.chapterId))
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
         && isValidStudioNotesType(data.notesType)
         && (data.status == 'draft' || data.status == 'final')
@@ -660,36 +408,13 @@ service cloud.firestore {
         && data.language is string && data.language.size() >= 1 && data.language.size() <= 40
         && isValidStudioTemplate(data.templateId)
         && isValidStudioDesign(data.design)
-        && isValidSourcesSummary(data.sourcesSummary)
-        && (data.aiProvider == 'none' || data.aiProvider == 'gemini' || data.aiProvider == 'openai')
-        && hasOptString(data, 'aiModel', 80)
+        && data.sourcesSummary is list && data.sourcesSummary.size() <= 15
+        && data.aiProvider in ['none', 'gemini', 'openai']
         && data.hasAddedExplanations is bool
-        && hasOptId(data, 'linkedResourceId')
         && data.version is number && data.version >= 1 && data.version <= 1000
         && data.archived is bool
-        && hasOptString(data, 'lastOpenedAt', 40)
-        && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
-    }
-
-    function areValidStudioNoteChanges(data, affected) {
-      return (!('subjectId' in affected) || isValidId(data.subjectId))
-        && (!('chapterId' in affected) || hasOptId(data, 'chapterId'))
-        && (!('title' in affected) || (data.title is string && data.title.size() >= 1 && data.title.size() <= 160))
-        && (!('notesType' in affected) || isValidStudioNotesType(data.notesType))
-        && (!('status' in affected) || (data.status == 'draft' || data.status == 'final'))
-        && (!('content' in affected) || (data.content is string && data.content.size() <= 250000))
-        && (!('language' in affected) || (data.language is string && data.language.size() >= 1 && data.language.size() <= 40))
-        && (!('templateId' in affected) || isValidStudioTemplate(data.templateId))
-        && (!('design' in affected) || isValidStudioDesign(data.design))
-        && (!('sourcesSummary' in affected) || isValidSourcesSummary(data.sourcesSummary))
-        && (!('aiProvider' in affected) || (data.aiProvider == 'none' || data.aiProvider == 'gemini' || data.aiProvider == 'openai'))
-        && (!('aiModel' in affected) || hasOptString(data, 'aiModel', 80))
-        && (!('hasAddedExplanations' in affected) || data.hasAddedExplanations is bool)
-        && (!('linkedResourceId' in affected) || hasOptId(data, 'linkedResourceId'))
-        && (!('version' in affected) || (data.version is number && data.version >= 1 && data.version <= 1000))
-        && (!('archived' in affected) || data.archived is bool)
-        && (!('lastOpenedAt' in affected) || hasOptString(data, 'lastOpenedAt', 40));
+        && data.createdAt == request.time
+        && data.updatedAt == request.time;
     }
 
     function isValidStudioNoteVersion(data) {
@@ -700,19 +425,13 @@ service cloud.firestore {
           'ownerId', 'workspaceId', 'noteId', 'version', 'title', 'content',
           'templateId', 'design', 'aiProvider', 'aiModel', 'note', 'createdAt'
         ])
-        && isValidId(data.ownerId)
         && data.ownerId == request.auth.uid
-        && isValidId(data.workspaceId)
-        && isValidId(data.noteId)
+        && isOwnedWorkspace(data.workspaceId)
+        && isOwnedStudioNote(data.noteId)
         && data.version is number && data.version >= 1 && data.version <= 1000
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
         && data.content is string && data.content.size() <= 250000
-        && (!('templateId' in data) || isValidStudioTemplate(data.templateId))
-        && (!('design' in data) || isValidStudioDesign(data.design))
-        && (!('aiProvider' in data) || (data.aiProvider == 'none' || data.aiProvider == 'gemini' || data.aiProvider == 'openai'))
-        && hasOptString(data, 'aiModel', 80)
-        && hasOptString(data, 'note', 300)
-        && data.createdAt is timestamp;
+        && data.createdAt == request.time;
     }
 
     function isValidUserAiSettings(data) {
@@ -727,98 +446,17 @@ service cloud.firestore {
           'usageDate', 'totalRequests', 'lastTestedProvider', 'lastTestedAt',
           'lastTestOk', 'createdAt', 'updatedAt'
         ])
-        && isValidId(data.ownerId)
         && data.ownerId == request.auth.uid
-        && (data.preferredProvider == 'auto' || data.preferredProvider == 'gemini' || data.preferredProvider == 'openai')
+        && data.preferredProvider in ['auto', 'gemini', 'openai']
         && data.geminiModel is string && data.geminiModel.size() >= 1 && data.geminiModel.size() <= 80
-        && hasOptString(data, 'geminiLiteModel', 80)
         && data.openaiModel is string && data.openaiModel.size() >= 1 && data.openaiModel.size() <= 80
         && data.paidCallConsentGranted is bool
         && data.dailyRequestLimit is number && data.dailyRequestLimit >= 1 && data.dailyRequestLimit <= 500
         && data.requestsToday is number && data.requestsToday >= 0 && data.requestsToday <= 1000
         && data.usageDate is string && data.usageDate.size() <= 20
         && data.totalRequests is number && data.totalRequests >= 0 && data.totalRequests <= 1000000
-        && hasOptString(data, 'lastTestedProvider', 100)
-        && hasOptString(data, 'lastTestedAt', 40)
-        && hasOptBool(data, 'lastTestOk')
-        && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
-    }
-
-    function areValidUserAiSettingsChanges(data, affected) {
-      return (!('preferredProvider' in affected) || (data.preferredProvider == 'auto' || data.preferredProvider == 'gemini' || data.preferredProvider == 'openai'))
-        && (!('geminiModel' in affected) || (data.geminiModel is string && data.geminiModel.size() >= 1 && data.geminiModel.size() <= 80))
-        && (!('geminiLiteModel' in affected) || hasOptString(data, 'geminiLiteModel', 80))
-        && (!('openaiModel' in affected) || (data.openaiModel is string && data.openaiModel.size() >= 1 && data.openaiModel.size() <= 80))
-        && (!('paidCallConsentGranted' in affected) || data.paidCallConsentGranted is bool)
-        && (!('dailyRequestLimit' in affected) || (data.dailyRequestLimit is number && data.dailyRequestLimit >= 1 && data.dailyRequestLimit <= 500))
-        && (!('requestsToday' in affected) || (data.requestsToday is number && data.requestsToday >= 0 && data.requestsToday <= 1000))
-        && (!('usageDate' in affected) || (data.usageDate is string && data.usageDate.size() <= 20))
-        && (!('totalRequests' in affected) || (data.totalRequests is number && data.totalRequests >= 0 && data.totalRequests <= 1000000))
-        && (!('lastTestedProvider' in affected) || hasOptString(data, 'lastTestedProvider', 100))
-        && (!('lastTestedAt' in affected) || hasOptString(data, 'lastTestedAt', 40))
-        && (!('lastTestOk' in affected) || data.lastTestOk is bool);
-    }
-
-    function isValidGenStepKey(k) {
-      return k == 'fetching_link'
-        || k == 'reading_content'
-        || k == 'extracting_topics'
-        || k == 'writing_notes'
-        || k == 'saving_draft';
-    }
-
-    function isValidGenStepObj(s) {
-      return s is map
-        && s.keys().hasOnly(['status', 'detail', 'error', 'startedAt', 'finishedAt'])
-        && ('status' in s)
-        && (s.status == 'pending' || s.status == 'active' || s.status == 'completed'
-            || s.status == 'skipped' || s.status == 'failed' || s.status == 'cancelled')
-        && hasOptString(s, 'detail', 400)
-        && hasOptString(s, 'error', 1000)
-        && hasOptString(s, 'startedAt', 40)
-        && hasOptString(s, 'finishedAt', 40);
-    }
-
-    function isValidGenStepsMap(steps) {
-      return steps is map
-        && steps.keys().hasAll(['fetching_link', 'reading_content', 'extracting_topics', 'writing_notes', 'saving_draft'])
-        && steps.keys().hasOnly(['fetching_link', 'reading_content', 'extracting_topics', 'writing_notes', 'saving_draft'])
-        && isValidGenStepObj(steps.fetching_link)
-        && isValidGenStepObj(steps.reading_content)
-        && isValidGenStepObj(steps.extracting_topics)
-        && isValidGenStepObj(steps.writing_notes)
-        && isValidGenStepObj(steps.saving_draft);
-    }
-
-    function isValidTopicsList(arr) {
-      return arr is list
-        && arr.size() <= 25
-        && isSafeStrAt(arr, 0, 200)
-        && isSafeStrAt(arr, 1, 200)
-        && isSafeStrAt(arr, 2, 200)
-        && isSafeStrAt(arr, 3, 200)
-        && isSafeStrAt(arr, 4, 200)
-        && isSafeStrAt(arr, 5, 200)
-        && isSafeStrAt(arr, 6, 200)
-        && isSafeStrAt(arr, 7, 200)
-        && isSafeStrAt(arr, 8, 200)
-        && isSafeStrAt(arr, 9, 200)
-        && isSafeStrAt(arr, 10, 200)
-        && isSafeStrAt(arr, 11, 200)
-        && isSafeStrAt(arr, 12, 200)
-        && isSafeStrAt(arr, 13, 200)
-        && isSafeStrAt(arr, 14, 200)
-        && isSafeStrAt(arr, 15, 200)
-        && isSafeStrAt(arr, 16, 200)
-        && isSafeStrAt(arr, 17, 200)
-        && isSafeStrAt(arr, 18, 200)
-        && isSafeStrAt(arr, 19, 200)
-        && isSafeStrAt(arr, 20, 200)
-        && isSafeStrAt(arr, 21, 200)
-        && isSafeStrAt(arr, 22, 200)
-        && isSafeStrAt(arr, 23, 200)
-        && isSafeStrAt(arr, 24, 200);
+        && data.createdAt == request.time
+        && data.updatedAt == request.time;
     }
 
     function isValidStudioGenerationJob(data) {
@@ -841,121 +479,63 @@ service cloud.firestore {
           'providerUsed', 'modelUsed', 'hasAddedExplanations', 'sourcesUsed',
           'errorStep', 'errorMessage', 'readyUnread', 'createdAt', 'updatedAt'
         ])
-        && isValidId(data.ownerId)
         && data.ownerId == request.auth.uid
-        && isValidId(data.workspaceId)
-        && isValidId(data.subjectId)
-        && hasOptId(data, 'chapterId')
-        && hasOptId(data, 'targetNoteId')
-        && hasOptId(data, 'resultNoteId')
-        && (data.status == 'running' || data.status == 'completed' || data.status == 'failed' || data.status == 'cancelled')
-        && isValidGenStepKey(data.currentStep)
+        && isOwnedWorkspace(data.workspaceId)
+        && (data.subjectId == '' || isOwnedSubject(data.subjectId))
+        && data.status in ['running', 'completed', 'failed', 'cancelled']
+        && data.currentStep in ['fetching_link', 'reading_content', 'extracting_topics', 'writing_notes', 'saving_draft']
         && isValidGenStepsMap(data.steps)
-        && (data.provider == 'auto' || data.provider == 'gemini' || data.provider == 'openai')
-        && (data.taskMode == 'standard' || data.taskMode == 'lite')
-        && data.geminiModel is string && data.geminiModel.size() <= 80
-        && data.geminiLiteModel is string && data.geminiLiteModel.size() <= 80
-        && data.openaiModel is string && data.openaiModel.size() <= 80
-        && data.paidCallConsentGranted is bool
-        && data.userDailyLimit is number && data.userDailyLimit >= 1 && data.userDailyLimit <= 500
+        && data.provider in ['auto', 'gemini', 'openai']
+        && data.taskMode in ['standard', 'lite']
         && isValidStudioNotesType(data.notesType)
-        && data.language is string && data.language.size() <= 40
-        && data.subjectName is string && data.subjectName.size() <= 120
-        && data.chapterTitle is string && data.chapterTitle.size() <= 160
-        && data.includeAddedExplanations is bool
-        && data.customInstructions is string && data.customInstructions.size() <= 2000
+        && data.userDailyLimit is number && data.userDailyLimit >= 1 && data.userDailyLimit <= 500
         && data.sourcesInputJson is string && data.sourcesInputJson.size() <= 180000
         && data.sourcesDigestText is string && data.sourcesDigestText.size() <= 120000
-        && isValidTopicsList(data.extractedTopics)
+        && data.extractedTopics is list && data.extractedTopics.size() <= 25
         && data.partialContent is string && data.partialContent.size() <= 250000
-        && data.suggestedTitle is string && data.suggestedTitle.size() <= 160
-        && (!('providerUsed' in data) || (data.providerUsed == '' || data.providerUsed == 'gemini' || data.providerUsed == 'openai'))
-        && hasOptString(data, 'modelUsed', 80)
-        && data.hasAddedExplanations is bool
-        && isValidSourcesSummary(data.sourcesUsed)
-        && (!('errorStep' in data) || (data.errorStep == '' || isValidGenStepKey(data.errorStep)))
-        && hasOptString(data, 'errorMessage', 1000)
+        && data.sourcesUsed is list && data.sourcesUsed.size() <= 15
         && data.readyUnread is bool
-        && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
-    }
-
-    function areValidStudioGenerationJobChanges(data, affected) {
-      return (!('resultNoteId' in affected) || hasOptId(data, 'resultNoteId'))
-        && (!('targetNoteId' in affected) || hasOptId(data, 'targetNoteId'))
-        && (!('status' in affected) || (data.status == 'running' || data.status == 'completed' || data.status == 'failed' || data.status == 'cancelled'))
-        && (!('currentStep' in affected) || isValidGenStepKey(data.currentStep))
-        && (!('steps' in affected) || isValidGenStepsMap(data.steps))
-        && (!('sourcesInputJson' in affected) || (data.sourcesInputJson is string && data.sourcesInputJson.size() <= 180000))
-        && (!('sourcesDigestText' in affected) || (data.sourcesDigestText is string && data.sourcesDigestText.size() <= 120000))
-        && (!('extractedTopics' in affected) || isValidTopicsList(data.extractedTopics))
-        && (!('partialContent' in affected) || (data.partialContent is string && data.partialContent.size() <= 250000))
-        && (!('suggestedTitle' in affected) || (data.suggestedTitle is string && data.suggestedTitle.size() <= 160))
-        && (!('providerUsed' in affected) || (data.providerUsed == '' || data.providerUsed == 'gemini' || data.providerUsed == 'openai'))
-        && (!('modelUsed' in affected) || hasOptString(data, 'modelUsed', 80))
-        && (!('hasAddedExplanations' in affected) || data.hasAddedExplanations is bool)
-        && (!('sourcesUsed' in affected) || isValidSourcesSummary(data.sourcesUsed))
-        && (!('errorStep' in affected) || (data.errorStep == '' || isValidGenStepKey(data.errorStep)))
-        && (!('errorMessage' in affected) || hasOptString(data, 'errorMessage', 1000))
-        && (!('readyUnread' in affected) || data.readyUnread is bool)
-        && (!('taskMode' in affected) || (data.taskMode == 'standard' || data.taskMode == 'lite'))
-        && (!('paidCallConsentGranted' in affected) || data.paidCallConsentGranted is bool);
+        && data.createdAt == request.time
+        && data.updatedAt == request.time;
     }
 
     function isValidActivityEvent(data) {
       return data.keys().hasAll(['ownerId', 'workspaceId', 'action', 'entityType', 'entityTitle', 'createdAt'])
         && data.keys().hasOnly(['ownerId', 'workspaceId', 'action', 'entityType', 'entityId', 'entityTitle', 'createdAt'])
-        && isValidId(data.ownerId)
         && data.ownerId == request.auth.uid
-        && isValidId(data.workspaceId)
+        && isOwnedWorkspace(data.workspaceId)
         && data.action is string && data.action.size() >= 1 && data.action.size() <= 120
-        && (data.entityType == 'workspace' || data.entityType == 'subject' || data.entityType == 'section'
-            || data.entityType == 'chapter' || data.entityType == 'topic'
-            || data.entityType == 'resource' || data.entityType == 'folder'
-            || data.entityType == 'studio_note' || data.entityType == 'ai_settings'
-            || data.entityType == 'settings')
-        && hasOptId(data, 'entityId')
+        && data.entityType in [
+          'workspace', 'subject', 'section', 'chapter', 'topic',
+          'resource', 'folder', 'studio_note', 'ai_settings', 'settings'
+        ]
+        && (!('entityId' in data) || isOptionalId(data.entityId))
         && data.entityTitle is string && data.entityTitle.size() <= 160
-        && data.createdAt is timestamp;
+        && data.createdAt == request.time;
     }
 
     // -------------------------------------------------------------------------
-    // Collection Rules
+    // Collection Rules (strict owner isolation + verified email gate)
     // -------------------------------------------------------------------------
 
-    // PII-isolated user profile: NO listing allowed
     match /users/{userId} {
       allow get: if isValidId(userId) && isSignedIn() && request.auth.uid == userId;
       allow list: if false;
-      allow create: if isVerified()
-        && isValidId(userId)
-        && request.auth.uid == userId
-        && isValidUser(incoming())
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+      allow create: if isVerified() && isValidId(userId) && request.auth.uid == userId && isValidUser(incoming());
       allow update: if isVerified()
         && isValidId(userId)
         && request.auth.uid == userId
         && incoming().uid == existing().uid
         && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'displayName', 'photoURL', 'updatedAt'])
-        && (!('email' in incoming().diff(existing()).affectedKeys()) || (incoming().email is string && incoming().email.size() >= 3 && incoming().email.size() <= 254))
-        && (!('displayName' in incoming().diff(existing()).affectedKeys()) || (incoming().displayName is string && incoming().displayName.size() <= 100))
-        && (!('photoURL' in incoming().diff(existing()).affectedKeys()) || hasOptString(incoming(), 'photoURL', 500));
+        && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'displayName', 'photoURL', 'updatedAt']);
       allow delete: if isVerified() && isValidId(userId) && request.auth.uid == userId;
     }
 
-    // Per-user settings: NO listing allowed
     match /userSettings/{userId} {
       allow get: if isValidId(userId) && isSignedIn() && request.auth.uid == userId;
       allow list: if false;
-      allow create: if isVerified()
-        && isValidId(userId)
-        && request.auth.uid == userId
-        && isValidUserSettings(incoming())
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+      allow create: if isVerified() && isValidId(userId) && request.auth.uid == userId && isValidUserSettings(incoming());
       allow update: if isVerified()
         && isValidId(userId)
         && request.auth.uid == userId
@@ -969,15 +549,10 @@ service cloud.firestore {
       allow delete: if isVerified() && isValidId(userId) && request.auth.uid == userId;
     }
 
-    // Workspaces
     match /workspaces/{workspaceId} {
       allow get: if isValidId(workspaceId) && isSignedIn() && existing().ownerId == request.auth.uid;
       allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
-      allow create: if isVerified()
-        && isValidId(workspaceId)
-        && isValidWorkspace(incoming())
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+      allow create: if isVerified() && isValidId(workspaceId) && isValidWorkspace(incoming());
       allow update: if isVerified()
         && isValidId(workspaceId)
         && existing().ownerId == request.auth.uid
@@ -988,32 +563,14 @@ service cloud.firestore {
           'name', 'studentName', 'academicYear', 'grade', 'board',
           'examName', 'examDate', 'studyDays', 'dailyStudyHours',
           'theme', 'setupCompleted', 'archived', 'updatedAt'
-        ])
-        && (!('name' in incoming().diff(existing()).affectedKeys()) || (incoming().name is string && incoming().name.size() >= 1 && incoming().name.size() <= 100))
-        && (!('studentName' in incoming().diff(existing()).affectedKeys()) || hasOptString(incoming(), 'studentName', 100))
-        && (!('academicYear' in incoming().diff(existing()).affectedKeys()) || (incoming().academicYear is string && incoming().academicYear.size() >= 1 && incoming().academicYear.size() <= 40))
-        && (!('grade' in incoming().diff(existing()).affectedKeys()) || (incoming().grade is string && incoming().grade.size() >= 1 && incoming().grade.size() <= 60))
-        && (!('board' in incoming().diff(existing()).affectedKeys()) || hasOptString(incoming(), 'board', 100))
-        && (!('examName' in incoming().diff(existing()).affectedKeys()) || hasOptString(incoming(), 'examName', 100))
-        && (!('examDate' in incoming().diff(existing()).affectedKeys()) || hasOptString(incoming(), 'examDate', 30))
-        && (!('studyDays' in incoming().diff(existing()).affectedKeys()) || isValidStudyDays(incoming().studyDays))
-        && (!('dailyStudyHours' in incoming().diff(existing()).affectedKeys()) || (incoming().dailyStudyHours is number && incoming().dailyStudyHours >= 0 && incoming().dailyStudyHours <= 24))
-        && (!('theme' in incoming().diff(existing()).affectedKeys()) || isValidTheme(incoming().theme))
-        && (!('setupCompleted' in incoming().diff(existing()).affectedKeys()) || incoming().setupCompleted is bool)
-        && (!('archived' in incoming().diff(existing()).affectedKeys()) || incoming().archived is bool);
+        ]);
       allow delete: if isVerified() && isValidId(workspaceId) && existing().ownerId == request.auth.uid;
     }
 
-    // Subjects
     match /subjects/{subjectId} {
       allow get: if isValidId(subjectId) && isSignedIn() && existing().ownerId == request.auth.uid;
       allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
-      allow create: if isVerified()
-        && isValidId(subjectId)
-        && isValidSubject(incoming())
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && isOwnedWorkspaceAfter(incoming().workspaceId);
+      allow create: if isVerified() && isValidId(subjectId) && isValidSubject(incoming());
       allow update: if isVerified()
         && isValidId(subjectId)
         && existing().ownerId == request.auth.uid
@@ -1023,31 +580,19 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'name', 'shortCode', 'color', 'categories', 'checklistLabels',
-          'enabledMilestones', 'order', 'enabled', 'archived', 'updatedAt'
+          'notesAvailabilityLabels', 'enabledMilestones', 'order',
+          'enabled', 'archived', 'updatedAt'
         ])
-        && (!('name' in incoming().diff(existing()).affectedKeys()) || (incoming().name is string && incoming().name.size() >= 1 && incoming().name.size() <= 80))
-        && (!('shortCode' in incoming().diff(existing()).affectedKeys()) || hasOptString(incoming(), 'shortCode', 12))
         && (!('color' in incoming().diff(existing()).affectedKeys()) || isValidHexColor(incoming().color))
-        && (!('categories' in incoming().diff(existing()).affectedKeys()) || isValidCategories(incoming().categories))
-        && (!('checklistLabels' in incoming().diff(existing()).affectedKeys()) || isValidChecklistLabels(incoming().checklistLabels))
-        && (!('enabledMilestones' in incoming().diff(existing()).affectedKeys()) || (incoming().enabledMilestones is list && incoming().enabledMilestones.size() >= 1 && incoming().enabledMilestones.size() <= 14 && incoming().enabledMilestones.hasOnly(milestoneKeys())))
-        && (!('order' in incoming().diff(existing()).affectedKeys()) || (incoming().order is number && incoming().order >= 0 && incoming().order <= 10000))
-        && (!('enabled' in incoming().diff(existing()).affectedKeys()) || incoming().enabled is bool)
-        && (!('archived' in incoming().diff(existing()).affectedKeys()) || incoming().archived is bool);
+        && (!('notesAvailabilityLabels' in incoming().diff(existing()).affectedKeys()) || isValidNotesFlagDefs(incoming().notesAvailabilityLabels))
+        && (!('checklistLabels' in incoming().diff(existing()).affectedKeys()) || isValidChecklistLabels(incoming().checklistLabels));
       allow delete: if isVerified() && isValidId(subjectId) && existing().ownerId == request.auth.uid;
     }
 
-    // Sections / Units under a Subject
     match /sections/{sectionId} {
       allow get: if isValidId(sectionId) && isSignedIn() && existing().ownerId == request.auth.uid;
       allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
-      allow create: if isVerified()
-        && isValidId(sectionId)
-        && isValidSection(incoming())
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && isOwnedWorkspaceAfter(incoming().workspaceId)
-        && isOwnedSubjectAfter(incoming().subjectId);
+      allow create: if isVerified() && isValidId(sectionId) && isValidSection(incoming());
       allow update: if isVerified()
         && isValidId(sectionId)
         && existing().ownerId == request.auth.uid
@@ -1056,25 +601,14 @@ service cloud.firestore {
         && incoming().subjectId == existing().subjectId
         && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'order', 'archived', 'updatedAt'])
-        && (!('name' in incoming().diff(existing()).affectedKeys()) || (incoming().name is string && incoming().name.size() >= 1 && incoming().name.size() <= 100))
-        && (!('description' in incoming().diff(existing()).affectedKeys()) || hasOptString(incoming(), 'description', 400))
-        && (!('order' in incoming().diff(existing()).affectedKeys()) || (incoming().order is number && incoming().order >= 0 && incoming().order <= 10000))
-        && (!('archived' in incoming().diff(existing()).affectedKeys()) || incoming().archived is bool);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'order', 'archived', 'updatedAt']);
       allow delete: if isVerified() && isValidId(sectionId) && existing().ownerId == request.auth.uid;
     }
 
-    // Chapters (partial-key validation on update prevents legacy-doc breakage)
     match /chapters/{chapterId} {
       allow get: if isValidId(chapterId) && isSignedIn() && existing().ownerId == request.auth.uid;
       allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
-      allow create: if isVerified()
-        && isValidId(chapterId)
-        && isValidChapter(incoming())
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && isOwnedWorkspaceAfter(incoming().workspaceId)
-        && isOwnedSubjectAfter(incoming().subjectId);
+      allow create: if isVerified() && isValidId(chapterId) && isValidChapter(incoming());
       allow update: if isVerified()
         && isValidId(chapterId)
         && existing().ownerId == request.auth.uid
@@ -1088,27 +622,23 @@ service cloud.firestore {
           'difficulty', 'priority', 'estimatedMinutes', 'actualMinutes',
           'targetDate', 'status', 'statusManualOverride', 'confidence',
           'importance', 'personalNotes', 'tags', 'checklist',
+          'notesAvailabilityLabels', 'customNotesFlags',
           'softCopyNotes', 'hardCopyNotes', 'textbookPdfAvailable',
           'questionBankAvailable', 'handwrittenNotesAvailable',
           'printableVersionAvailable', 'archived', 'order', 'lastOpenedAt',
           'updatedAt'
         ])
-        && areValidChapterChanges(incoming(), incoming().diff(existing()).affectedKeys());
+        && (!('checklist' in incoming().diff(existing()).affectedKeys()) || isValidChecklistMap(incoming().checklist))
+        && (!('notesAvailabilityLabels' in incoming().diff(existing()).affectedKeys()) || isValidNotesFlagDefs(incoming().notesAvailabilityLabels))
+        && (!('customNotesFlags' in incoming().diff(existing()).affectedKeys()) || isValidCustomNotesFlags(incoming().customNotesFlags))
+        && (!('status' in incoming().diff(existing()).affectedKeys()) || isValidChapterStatus(incoming().status));
       allow delete: if isVerified() && isValidId(chapterId) && existing().ownerId == request.auth.uid;
     }
 
-    // Topics / Subtopics inside a Chapter
     match /topics/{topicId} {
       allow get: if isValidId(topicId) && isSignedIn() && existing().ownerId == request.auth.uid;
       allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
-      allow create: if isVerified()
-        && isValidId(topicId)
-        && isValidTopic(incoming())
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && isOwnedWorkspaceAfter(incoming().workspaceId)
-        && isOwnedSubjectAfter(incoming().subjectId)
-        && isOwnedChapterAfter(incoming().chapterId);
+      allow create: if isVerified() && isValidId(topicId) && isValidTopic(incoming());
       allow update: if isVerified()
         && isValidId(topicId)
         && existing().ownerId == request.auth.uid
@@ -1118,24 +648,14 @@ service cloud.firestore {
         && incoming().chapterId == existing().chapterId
         && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'completed', 'archived', 'order', 'updatedAt'])
-        && (!('title' in incoming().diff(existing()).affectedKeys()) || (incoming().title is string && incoming().title.size() >= 1 && incoming().title.size() <= 160))
-        && (!('completed' in incoming().diff(existing()).affectedKeys()) || incoming().completed is bool)
-        && (!('archived' in incoming().diff(existing()).affectedKeys()) || incoming().archived is bool)
-        && (!('order' in incoming().diff(existing()).affectedKeys()) || (incoming().order is number && incoming().order >= 0 && incoming().order <= 10000));
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'completed', 'archived', 'order', 'updatedAt']);
       allow delete: if isVerified() && isValidId(topicId) && existing().ownerId == request.auth.uid;
     }
 
-    // Resource Folders (Spec Section 9)
     match /resourceFolders/{folderId} {
       allow get: if isValidId(folderId) && isSignedIn() && existing().ownerId == request.auth.uid;
       allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
-      allow create: if isVerified()
-        && isValidId(folderId)
-        && isValidResourceFolder(incoming())
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && isOwnedWorkspaceAfter(incoming().workspaceId);
+      allow create: if isVerified() && isValidId(folderId) && isValidResourceFolder(incoming());
       allow update: if isVerified()
         && isValidId(folderId)
         && existing().ownerId == request.auth.uid
@@ -1143,25 +663,14 @@ service cloud.firestore {
         && incoming().workspaceId == existing().workspaceId
         && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['subjectId', 'name', 'order', 'archived', 'updatedAt'])
-        && (!('subjectId' in incoming().diff(existing()).affectedKeys()) || hasOptId(incoming(), 'subjectId'))
-        && (!('name' in incoming().diff(existing()).affectedKeys()) || (incoming().name is string && incoming().name.size() >= 1 && incoming().name.size() <= 100))
-        && (!('order' in incoming().diff(existing()).affectedKeys()) || (incoming().order is number && incoming().order >= 0 && incoming().order <= 10000))
-        && (!('archived' in incoming().diff(existing()).affectedKeys()) || incoming().archived is bool);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['subjectId', 'name', 'order', 'archived', 'updatedAt']);
       allow delete: if isVerified() && isValidId(folderId) && existing().ownerId == request.auth.uid;
     }
 
-    // Resources & Notes Library (Spec Section 9)
     match /resources/{resourceId} {
       allow get: if isValidId(resourceId) && isSignedIn() && existing().ownerId == request.auth.uid;
       allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
-      allow create: if isVerified()
-        && isValidId(resourceId)
-        && isValidResource(incoming())
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && isOwnedWorkspaceAfter(incoming().workspaceId)
-        && isOwnedSubjectAfter(incoming().subjectId);
+      allow create: if isVerified() && isValidId(resourceId) && isValidResource(incoming());
       allow update: if isVerified()
         && isValidId(resourceId)
         && existing().ownerId == request.auth.uid
@@ -1175,36 +684,22 @@ service cloud.firestore {
           'url', 'storagePath', 'fileName', 'mimeType', 'fileSizeBytes',
           'contentText', 'tags', 'softCopy', 'hardCopy', 'reviewed', 'printed',
           'version', 'archived', 'lastOpenedAt', 'updatedAt'
-        ])
-        && areValidResourceChanges(incoming(), incoming().diff(existing()).affectedKeys());
+        ]);
       allow delete: if isVerified() && isValidId(resourceId) && existing().ownerId == request.auth.uid;
     }
 
-    // Resource Version History (append-only snapshots; owner may delete on resource delete)
     match /resourceVersions/{versionId} {
       allow get: if isValidId(versionId) && isSignedIn() && existing().ownerId == request.auth.uid;
       allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
-      allow create: if isVerified()
-        && isValidId(versionId)
-        && isValidResourceVersion(incoming())
-        && incoming().createdAt == request.time
-        && isOwnedWorkspaceAfter(incoming().workspaceId)
-        && isOwnedResourceAfter(incoming().resourceId);
+      allow create: if isVerified() && isValidId(versionId) && isValidResourceVersion(incoming());
       allow update: if false;
       allow delete: if isVerified() && isValidId(versionId) && existing().ownerId == request.auth.uid;
     }
 
-    // Notes Studio Documents (Spec Section 8)
     match /studioNotes/{noteId} {
       allow get: if isValidId(noteId) && isSignedIn() && existing().ownerId == request.auth.uid;
       allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
-      allow create: if isVerified()
-        && isValidId(noteId)
-        && isValidStudioNote(incoming())
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && isOwnedWorkspaceAfter(incoming().workspaceId)
-        && isOwnedSubjectAfter(incoming().subjectId);
+      allow create: if isVerified() && isValidId(noteId) && isValidStudioNote(incoming());
       allow update: if isVerified()
         && isValidId(noteId)
         && existing().ownerId == request.auth.uid
@@ -1217,35 +712,22 @@ service cloud.firestore {
           'language', 'templateId', 'design', 'sourcesSummary', 'aiProvider',
           'aiModel', 'hasAddedExplanations', 'linkedResourceId', 'version',
           'archived', 'lastOpenedAt', 'updatedAt'
-        ])
-        && areValidStudioNoteChanges(incoming(), incoming().diff(existing()).affectedKeys());
+        ]);
       allow delete: if isVerified() && isValidId(noteId) && existing().ownerId == request.auth.uid;
     }
 
-    // Notes Studio Version History (append-only snapshots; owner may delete on note delete)
     match /studioNoteVersions/{versionId} {
       allow get: if isValidId(versionId) && isSignedIn() && existing().ownerId == request.auth.uid;
       allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
-      allow create: if isVerified()
-        && isValidId(versionId)
-        && isValidStudioNoteVersion(incoming())
-        && incoming().createdAt == request.time
-        && isOwnedWorkspaceAfter(incoming().workspaceId)
-        && isOwnedStudioNoteAfter(incoming().noteId);
+      allow create: if isVerified() && isValidId(versionId) && isValidStudioNoteVersion(incoming());
       allow update: if false;
       allow delete: if isVerified() && isValidId(versionId) && existing().ownerId == request.auth.uid;
     }
 
-    // Per-user AI Settings & Usage Tracking (no listing; no API keys stored)
     match /userAiSettings/{userId} {
       allow get: if isValidId(userId) && isSignedIn() && request.auth.uid == userId;
       allow list: if false;
-      allow create: if isVerified()
-        && isValidId(userId)
-        && request.auth.uid == userId
-        && isValidUserAiSettings(incoming())
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+      allow create: if isVerified() && isValidId(userId) && request.auth.uid == userId && isValidUserAiSettings(incoming());
       allow update: if isVerified()
         && isValidId(userId)
         && request.auth.uid == userId
@@ -1257,22 +739,14 @@ service cloud.firestore {
           'paidCallConsentGranted', 'dailyRequestLimit', 'requestsToday',
           'usageDate', 'totalRequests', 'lastTestedProvider', 'lastTestedAt',
           'lastTestOk', 'updatedAt'
-        ])
-        && areValidUserAiSettingsChanges(incoming(), incoming().diff(existing()).affectedKeys());
+        ]);
       allow delete: if isVerified() && isValidId(userId) && request.auth.uid == userId;
     }
 
-    // Persistent Notes Studio AI Generation Jobs
     match /studioGenerationJobs/{jobId} {
       allow get: if isValidId(jobId) && isSignedIn() && existing().ownerId == request.auth.uid;
       allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
-      allow create: if isVerified()
-        && isValidId(jobId)
-        && isValidStudioGenerationJob(incoming())
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && isOwnedWorkspaceAfter(incoming().workspaceId)
-        && isOwnedSubjectAfter(incoming().subjectId);
+      allow create: if isVerified() && isValidId(jobId) && isValidStudioGenerationJob(incoming());
       allow update: if isVerified()
         && isValidId(jobId)
         && existing().ownerId == request.auth.uid
@@ -1287,19 +761,15 @@ service cloud.firestore {
           'sourcesUsed', 'errorStep', 'errorMessage', 'readyUnread',
           'taskMode', 'paidCallConsentGranted', 'updatedAt'
         ])
-        && areValidStudioGenerationJobChanges(incoming(), incoming().diff(existing()).affectedKeys());
+        && (!('steps' in incoming().diff(existing()).affectedKeys()) || isValidGenStepsMap(incoming().steps))
+        && (!('status' in incoming().diff(existing()).affectedKeys()) || incoming().status in ['running', 'completed', 'failed', 'cancelled']);
       allow delete: if isVerified() && isValidId(jobId) && existing().ownerId == request.auth.uid;
     }
 
-    // Activity Events (append-only log; owner may delete during cleanup)
     match /activityEvents/{eventId} {
       allow get: if isValidId(eventId) && isSignedIn() && existing().ownerId == request.auth.uid;
       allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
-      allow create: if isVerified()
-        && isValidId(eventId)
-        && isValidActivityEvent(incoming())
-        && incoming().createdAt == request.time
-        && isOwnedWorkspaceAfter(incoming().workspaceId);
+      allow create: if isVerified() && isValidId(eventId) && isValidActivityEvent(incoming());
       allow update: if false;
       allow delete: if isVerified() && isValidId(eventId) && existing().ownerId == request.auth.uid;
     }

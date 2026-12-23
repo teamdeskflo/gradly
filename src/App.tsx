@@ -81,6 +81,7 @@ import {
   swapSubjectOrders,
   swapTopicOrders,
   switchActiveWorkspace,
+  toggleChapterGroupMilestones,
   toggleChapterMilestone,
   toggleChapterNotesFlag,
   touchChapterOpened,
@@ -488,6 +489,12 @@ function GradlyApp() {
     async (verifiedUser: User) => {
       setBootstrapping(true);
       try {
+        if (verifiedUser.emailVerified) {
+          const tokenResult = await verifiedUser.getIdTokenResult(false);
+          if (tokenResult.claims.email_verified !== true) {
+            await verifiedUser.getIdToken(true);
+          }
+        }
         await ensureUserProfile(verifiedUser);
         const [settings, userAi] = await Promise.all([
           getOrInitUserSettings(verifiedUser.uid, theme),
@@ -1552,6 +1559,7 @@ function GradlyApp() {
     const cred = EmailAuthProvider.credential(auth.currentUser.email, newPassword);
     await linkWithCredential(auth.currentUser, cred);
     await auth.currentUser.reload();
+    await auth.currentUser.getIdToken(true);
     setUser(auth.currentUser);
     setAuthRevision((v) => v + 1);
     showToast('success', 'Password sign-in added to your account.');
@@ -2409,8 +2417,14 @@ function GradlyApp() {
         onToggleMilestone={(ch, subj, key, val) =>
           runMutation(() => toggleChapterMilestone(ch, subj, key, val))
         }
+        onToggleGroupMilestones={(ch, subj, keys, val) =>
+          runMutation(() => toggleChapterGroupMilestones(ch, subj, keys, val))
+        }
         onToggleNotesFlag={(ch, field, val) =>
           runMutation(() => toggleChapterNotesFlag(ch, field, val))
+        }
+        onUpdateSubject={(subId, updates) =>
+          runMutation(() => updateSubject(subId, updates), 'Subject notes availability updated')
         }
         onCreateTopic={(ch, title, order) =>
           runMutation(() => createTopic(user.uid, ch, title, order)).then(() => undefined)

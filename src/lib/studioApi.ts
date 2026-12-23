@@ -30,7 +30,14 @@ async function getAuthHeaders(extra?: Record<string, string>): Promise<Record<st
   if (!user) {
     throw new Error('You must be signed in to use Notes Studio server tools.');
   }
-  const token = await user.getIdToken();
+  let token: string;
+  if (user.emailVerified) {
+    const tokenRes = await user.getIdTokenResult(false);
+    token =
+      tokenRes.claims.email_verified === true ? tokenRes.token : await user.getIdToken(true);
+  } else {
+    token = await user.getIdToken();
+  }
   return {
     Authorization: `Bearer ${token}`,
     ...(extra ?? {}),

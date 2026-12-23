@@ -562,7 +562,7 @@ export function NotesTrackerView({
                 key={flag.key}
                 type="button"
                 disabled={busy}
-                onClick={() => runBulk(() => onBulkUpdateNotes(selectedChapters, flag.key, true))}
+                onClick={() => runBulk(() => onBulkUpdateNotes(selectedChapters, flag.key as NotesFlagKey, true))}
                 className="px-2.5 py-1.5 rounded-lg bg-[#F5F0E6]/10 hover:bg-[#FF6A00] hover:text-[#292723]"
               >
                 + {flag.shortLabel}
@@ -725,7 +725,7 @@ export function NotesTrackerView({
                               role="checkbox"
                               aria-checked={isChecked}
                               aria-label={`${flag.label} for ${ch.title}`}
-                              onClick={() => onToggleNotesFlag(ch, flag.key, !isChecked)}
+                              onClick={() => onToggleNotesFlag(ch, flag.key as NotesFlagKey, !isChecked)}
                               className={`w-5 h-5 mx-auto rounded flex items-center justify-center border transition-colors ${
                                 isChecked
                                   ? 'bg-[#FF6A00] border-[#FF6A00] text-[#292723]'

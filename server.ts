@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { GoogleGenAI } from '@google/genai';
 import OpenAI from 'openai';
-import { getApp, getApps, initializeApp } from 'firebase-admin/app';
+import { cert, getApp, getApps, initializeApp, type ServiceAccount } from 'firebase-admin/app';
 import { getAuth, type DecodedIdToken } from 'firebase-admin/auth';
 
 const require = createRequire(import.meta.url);
@@ -23,21 +23,63 @@ const { PDFParse } = require('pdf-parse') as {
   };
 };
 
-// Load firebase-applet-config.json so Firebase Admin verifies tokens against the exact project
-const firebaseConfigPath = path.resolve(__dirname, 'firebase-applet-config.json');
-let firebaseProjectId = process.env.GOOGLE_CLOUD_PROJECT || '';
-if (fs.existsSync(firebaseConfigPath)) {
+// Resolve target Firebase project ID consistently across local/AI Studio and Vercel Production
+let firebaseProjectId =
+  process.env.FIREBASE_PROJECT_ID ||
+  process.env.GOOGLE_CLOUD_PROJECT ||
+  process.env.VITE_FIREBASE_PROJECT_ID ||
+  '';
+
+const candidateConfigPaths = [
+  path.resolve(__dirname, 'firebase-applet-config.json'),
+  path.resolve(process.cwd(), 'firebase-applet-config.json'),
+];
+for (const cfgPath of candidateConfigPaths) {
+  if (firebaseProjectId) break;
+  if (fs.existsSync(cfgPath)) {
+    try {
+      const raw = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as { projectId?: string };
+      if (raw.projectId) firebaseProjectId = raw.projectId;
+    } catch (err) {
+      console.warn('Could not read firebase-applet-config.json:', err);
+    }
+  }
+}
+
+let serviceAccountCredential: ReturnType<typeof cert> | undefined;
+const rawServiceAccount = (process.env.FIREBASE_SERVICE_ACCOUNT_KEY || '').trim();
+if (rawServiceAccount) {
   try {
-    const raw = JSON.parse(fs.readFileSync(firebaseConfigPath, 'utf8')) as { projectId?: string };
-    if (raw.projectId) firebaseProjectId = raw.projectId;
+    const parsed = JSON.parse(rawServiceAccount) as ServiceAccount & {
+      project_id?: string;
+      private_key?: string;
+    };
+    if (typeof parsed.private_key === 'string') {
+      parsed.private_key = parsed.private_key.replace(/\\n/g, '\n');
+    }
+    if (parsed.project_id) {
+      if (firebaseProjectId && parsed.project_id !== firebaseProjectId) {
+        console.warn(
+          `[firebase-admin] Project mismatch: FIREBASE_PROJECT_ID=${firebaseProjectId} vs serviceAccount.project_id=${parsed.project_id}. Using serviceAccount project_id.`
+        );
+      }
+      firebaseProjectId = parsed.project_id;
+    }
+    serviceAccountCredential = cert(parsed);
   } catch (err) {
-    console.warn('Could not read firebase-applet-config.json:', err);
+    console.error('[firebase-admin] Invalid FIREBASE_SERVICE_ACCOUNT_KEY JSON:', err instanceof Error ? err.message : 'parse error');
   }
 }
 
 const adminApp = getApps().length
   ? getApp()
-  : initializeApp(firebaseProjectId ? { projectId: firebaseProjectId } : undefined);
+  : initializeApp(
+      serviceAccountCredential
+        ? { credential: serviceAccountCredential, projectId: firebaseProjectId || undefined }
+        : firebaseProjectId
+          ? { projectId: firebaseProjectId }
+          : undefined
+    );
 const adminAuth = getAuth(adminApp);
 
 const SERVER_DAILY_LIMIT = 40;
@@ -86,6 +128,16 @@ async function requireVerifiedUser(
     req.user = decoded;
     next();
   } catch (err) {
+    const code = (err as { code?: string })?.code ?? 'auth/invalid-token';
+    console.error(
+      JSON.stringify({
+        event: 'auth_token_verify_failed',
+        code,
+        path: req.path,
+        method: req.method,
+        projectId: firebaseProjectId || '(unset)',
+      })
+    );
     res.status(401).json({
       error: err instanceof Error ? `Invalid auth token: ${err.message}` : 'Invalid auth token.',
     });
@@ -184,7 +236,7 @@ function isGeminiPaidModel(model: string): boolean {
 }
 
 function getGeminiClient(): GoogleGenAI | null {
-  const apiKey = (process.env.GEMINI_API_KEY || '').trim();
+  const apiKey = (process.env.GEMINI_API_KEY || process.env.API_KEY || process.env.GOOGLE_API_KEY || '').trim();
   if (!apiKey) return null;
   return new GoogleGenAI({
     apiKey,
@@ -1921,7 +1973,7 @@ export function createGradlyServer() {
       };
     }
 
-    const geminiReady = Boolean((process.env.GEMINI_API_KEY || '').trim());
+    const geminiReady = Boolean((process.env.GEMINI_API_KEY || process.env.API_KEY || process.env.GOOGLE_API_KEY || '').trim());
     const openaiReady = Boolean((process.env.OPENAI_API_KEY || '').trim());
 
     let chosenProvider: 'gemini' | 'openai';

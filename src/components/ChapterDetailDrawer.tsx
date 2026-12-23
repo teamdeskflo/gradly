@@ -23,6 +23,7 @@ import {
   MILESTONE_DEFINITIONS,
   type MilestoneKey,
   NOTES_AVAILABILITY_FLAGS,
+  type NotesFlagDefinition,
   type NotesFlagKey,
   RESOURCE_TYPE_DEFINITIONS,
   type ResourceRecord,
@@ -76,6 +77,12 @@ interface ChapterDetailDrawerProps {
     key: MilestoneKey,
     value: boolean
   ) => Promise<void>;
+  onToggleGroupMilestones: (
+    chapter: Chapter,
+    subject: Subject | undefined,
+    keys: MilestoneKey[],
+    value: boolean
+  ) => Promise<void>;
   onToggleNotesFlag: (
     chapter: Chapter,
     field: NotesFlagKey,
@@ -106,6 +113,7 @@ interface ChapterDetailDrawerProps {
   onOpenNotesLibraryForChapter?: (chapter: Chapter) => void;
   studioNotes?: StudioNoteRecord[];
   onOpenStudioForChapter?: (chapter: Chapter, noteId?: string) => void;
+  onUpdateSubject?: (subjectId: string, updates: Partial<Subject>) => Promise<void>;
 }
 
 const GROUPS = ['Learning', 'Practice', 'Assessment', 'Revision'] as const;
@@ -118,6 +126,7 @@ export function ChapterDetailDrawer({
   onClose,
   onUpdateDetails,
   onToggleMilestone,
+  onToggleGroupMilestones,
   onToggleNotesFlag,
   onCreateTopic,
   onUpdateTopic,
@@ -133,11 +142,14 @@ export function ChapterDetailDrawer({
   onOpenNotesLibraryForChapter,
   studioNotes = [],
   onOpenStudioForChapter,
+  onUpdateSubject,
 }: ChapterDetailDrawerProps) {
   const [title, setTitle] = useState('');
   const [number, setNumber] = useState('');
   const [sectionId, setSectionId] = useState('');
   const [category, setCategory] = useState('');
+  const [editingNotesConfig, setEditingNotesConfig] = useState(false);
+  const [customNotesFlags, setCustomNotesFlags] = useState<NotesFlagDefinition[]>([]);
   const [description, setDescription] = useState('');
   const [difficulty, setDifficulty] = useState<ChapterDifficulty>('Medium');
   const [priority, setPriority] = useState<ChapterPriority>('Normal');
@@ -232,10 +244,37 @@ export function ChapterDetailDrawer({
     return () => window.removeEventListener('keydown', onKey);
   }, [chapter, dirty]);
 
+  const activeNotesFlags = useMemo(
+    () =>
+      subject?.notesAvailabilityLabels?.length
+        ? subject.notesAvailabilityLabels
+        : NOTES_AVAILABILITY_FLAGS,
+    [subject?.notesAvailabilityLabels]
+  );
+
+  const notesReadiness = useMemo(() => {
+    if (!chapter) return { available: 0, total: activeNotesFlags.length };
+    const total = activeNotesFlags.length;
+    let available = 0;
+    for (const flag of activeNotesFlags) {
+      if (getChapterNotesFlag(chapter, flag.key)) available += 1;
+    }
+    return { available, total };
+  }, [chapter, activeNotesFlags]);
+
   if (!chapter) return null;
 
   const progress = calculateChapterProgress(chapter, subject);
-  const notesReadiness = getNotesReadiness(chapter);
+
+  const handleSaveNotesConfig = async () => {
+    if (!subject || !onUpdateSubject) return;
+    try {
+      await onUpdateSubject(subject.id, { notesAvailabilityLabels: customNotesFlags });
+      setEditingNotesConfig(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update subject notes availability.');
+    }
+  };
 
   const handleSaveDetails = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -461,15 +500,34 @@ export function ChapterDetailDrawer({
             </div>
           </section>
 
-          {/* Independent 6-item Notes Availability (EXCLUDED from mastery!) */}
+          {/* Independent Notes Availability (Separate from mastery) */}
           <section className="pt-6 border-t border-[#DDD4C3] dark:border-[#2F2C27] space-y-3">
             <div className="flex items-baseline justify-between gap-3">
               <div>
-                <h3 className="font-display text-[15px] font-semibold text-[#292723] dark:text-[#F5F0E6]">
-                  Notes Availability (Separate from mastery)
-                </h3>
+                <div className="flex items-center gap-2.5">
+                  <h3 className="font-display text-[15px] font-semibold text-[#292723] dark:text-[#F5F0E6]">
+                    Notes Availability (Separate from mastery)
+                  </h3>
+                  {subject && onUpdateSubject && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCustomNotesFlags(
+                          subject.notesAvailabilityLabels?.length
+                            ? [...subject.notesAvailabilityLabels]
+                            : [...NOTES_AVAILABILITY_FLAGS]
+                        );
+                        setEditingNotesConfig(true);
+                      }}
+                      className="inline-flex items-center gap-1 text-[11px] font-medium text-[#FF6A00] hover:underline px-2 py-0.5 bg-[#FF6A00]/10 rounded-full transition-colors"
+                    >
+                      <Pencil className="w-3 h-3" />
+                      Edit for Subject
+                    </button>
+                  )}
+                </div>
                 <p className="text-[13px] text-[#665F54] dark:text-[#A9A193] mt-0.5">
-                  These 6 independent checklists never count toward learning completion percentage.
+                  These independent checklists never count toward learning completion percentage.
                 </p>
               </div>
               <span className="text-[13px] font-semibold tabular-nums text-[#292723] dark:text-[#F5F0E6] whitespace-nowrap">
@@ -478,7 +536,7 @@ export function ChapterDetailDrawer({
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              {NOTES_AVAILABILITY_FLAGS.map((flag) => {
+              {activeNotesFlags.map((flag) => {
                 const checked = getChapterNotesFlag(chapter, flag.key);
                 return (
                   <button
@@ -486,7 +544,7 @@ export function ChapterDetailDrawer({
                     type="button"
                     role="checkbox"
                     aria-checked={checked}
-                    onClick={() => onToggleNotesFlag(chapter, flag.key, !checked)}
+                    onClick={() => onToggleNotesFlag(chapter, flag.key as NotesFlagKey, !checked)}
                     className={`flex items-start gap-3 px-3.5 py-2.5 rounded-lg border text-left transition-colors ${
                       checked
                         ? 'border-[#FF6A00] bg-[#FF6A00]/10 dark:border-[#FF6A00] dark:bg-[#FF6A00]/15'
@@ -506,15 +564,108 @@ export function ChapterDetailDrawer({
                       <span className="block text-[13px] font-semibold text-[#292723] dark:text-[#F5F0E6]">
                         {flag.label}
                       </span>
-                      <span className="block text-[13px] text-[#665F54] dark:text-[#A9A193] leading-snug">
-                        {flag.description}
-                      </span>
+                      {flag.description && (
+                        <span className="block text-[13px] text-[#665F54] dark:text-[#A9A193] leading-snug">
+                          {flag.description}
+                        </span>
+                      )}
                     </div>
                   </button>
                 );
               })}
             </div>
           </section>
+
+          {/* Edit Notes Availability Modal */}
+          {editingNotesConfig && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#10100E]/65 backdrop-blur-[2px] px-4" role="dialog" aria-modal="true">
+              <div className="w-full max-w-lg bg-[#FCF9F4] dark:bg-[#191815] border border-[#DDD4C3] dark:border-[#2F2C27] rounded-2xl shadow-2xl overflow-hidden p-6 space-y-4">
+                <div className="flex items-center justify-between border-b border-[#DDD4C3] dark:border-[#2F2C27] pb-3">
+                  <h3 className="font-display text-[18px] font-semibold text-[#292723] dark:text-[#F5F0E6]">
+                    Customize Notes Availability for {subject?.name ?? 'Subject'}
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() => setEditingNotesConfig(false)}
+                    className="p-1 text-[#665F54] hover:text-[#292723] dark:text-[#A9A193]"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <div className="space-y-3 max-h-[60vh] overflow-y-auto pr-1">
+                  {customNotesFlags.map((flag, idx) => (
+                    <div key={flag.key || idx} className="p-3 bg-[#F5F0E6] dark:bg-[#10100E] border border-[#DDD4C3] dark:border-[#2F2C27] rounded-xl space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <input
+                          type="text"
+                          value={flag.label}
+                          onChange={(e) => {
+                            const next = [...customNotesFlags];
+                            next[idx] = { ...next[idx], label: e.target.value };
+                            setCustomNotesFlags(next);
+                          }}
+                          placeholder="Checkbox label"
+                          className="flex-1 px-3 py-1.5 text-[13px] bg-[#FCF9F4] dark:bg-[#191815] border border-[#DDD4C3] dark:border-[#2F2C27] rounded-lg"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCustomNotesFlags(customNotesFlags.filter((_, i) => i !== idx));
+                          }}
+                          className="px-2.5 py-1.5 text-[12px] font-medium text-red-600 dark:text-red-400 bg-red-500/10 hover:bg-red-500/20 rounded-lg"
+                        >
+                          Remove
+                        </button>
+                      </div>
+                      <input
+                        type="text"
+                        value={flag.description}
+                        onChange={(e) => {
+                          const next = [...customNotesFlags];
+                          next[idx] = { ...next[idx], description: e.target.value };
+                          setCustomNotesFlags(next);
+                        }}
+                        placeholder="Description (optional)"
+                        className="w-full px-3 py-1.5 text-[13px] bg-[#FCF9F4] dark:bg-[#191815] border border-[#DDD4C3] dark:border-[#2F2C27] rounded-lg"
+                      />
+                    </div>
+                  ))}
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const newKey = `custom_${Date.now()}`;
+                      setCustomNotesFlags([
+                        ...customNotesFlags,
+                        { key: newKey as any, label: 'New Checkbox', shortLabel: 'Custom', description: '' },
+                      ]);
+                    }}
+                    className="w-full py-2.5 text-[13px] font-medium text-[#FF6A00] border border-dashed border-[#FF6A00]/50 hover:bg-[#FF6A00]/10 rounded-xl transition-colors"
+                  >
+                    + Add Checkbox
+                  </button>
+                </div>
+
+                <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-[#DDD4C3] dark:border-[#2F2C27]">
+                  <button
+                    type="button"
+                    onClick={() => setEditingNotesConfig(false)}
+                    className="px-4 py-2 text-[14px] font-medium text-[#292723] dark:text-[#F5F0E6] bg-[#EAE2D3] dark:bg-[#24221E] rounded-xl"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSaveNotesConfig}
+                    className="px-5 py-2 text-[14px] font-medium text-[#292723] bg-[#FF6A00] hover:bg-[#e55f00] rounded-xl"
+                  >
+                    Save for this Subject
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
 
           {/* Linked Notes Library & Resources */}
           {(onOpenAddResource || onOpenResource || onOpenStudioForChapter || linkedResources.length > 0 || chapterStudioNotes.length > 0) && (
@@ -687,11 +838,24 @@ export function ChapterDetailDrawer({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
               {GROUPS.map((group) => {
                 const items = MILESTONE_DEFINITIONS.filter((m) => m.group === group);
+                const allChecked = items.length > 0 && items.every((m) => chapter.checklist?.[m.key] === true);
                 return (
                   <div key={group} className="space-y-1.5">
-                    <p className="text-[13px] font-medium text-[#665F54] dark:text-[#A9A193]">
-                      {group}
-                    </p>
+                    <div className="flex items-center justify-between">
+                      <p className="text-[13px] font-medium text-[#665F54] dark:text-[#A9A193]">
+                        {group}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const keys = items.map((m) => m.key);
+                          onToggleGroupMilestones(chapter, subject, keys, !allChecked);
+                        }}
+                        className="text-[11px] font-medium text-[#FF6A00] hover:underline px-1 py-0.5 rounded transition-colors"
+                      >
+                        {allChecked ? 'Uncheck all' : 'Tick all'}
+                      </button>
+                    </div>
                     <div className="space-y-1">
                       {items.map((m) => {
                         const checked = chapter.checklist?.[m.key] === true;

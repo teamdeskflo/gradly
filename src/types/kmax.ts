@@ -36,52 +36,40 @@ export type NotesFlagKey =
   | 'printableVersionAvailable';
 
 export interface NotesFlagDefinition {
-  key: NotesFlagKey;
+  key: string;
   label: string;
   shortLabel: string;
   description: string;
 }
 
 /**
- * 6 independent notes-availability flags from Gradly Specification Section 7.
+ * 4 default independent notes-availability flags (customizable per subject, part, or chapter).
  * NONE of these flags count toward learning mastery progress.
  */
 export const NOTES_AVAILABILITY_FLAGS: NotesFlagDefinition[] = [
   {
-    key: 'softCopyNotes',
-    label: 'Soft-copy notes available',
-    shortLabel: 'Soft',
-    description: 'Digital PDF, doc, or typed notes ready to open.',
+    key: 'textbookPdfAvailable',
+    label: 'Textbook available (physical or digital book PDF available)',
+    shortLabel: 'Textbook',
+    description: 'Physical textbook or digital PDF available for study.',
+  },
+  {
+    key: 'handwrittenNotesAvailable',
+    label: 'Handwritten/Quick Notes available',
+    shortLabel: 'Handwritten',
+    description: 'Personal handwritten notes or quick summaries ready.',
   },
   {
     key: 'hardCopyNotes',
     label: 'Hard-copy notes available',
     shortLabel: 'Hard',
-    description: 'Printed notes or physical notebook ready.',
-  },
-  {
-    key: 'textbookPdfAvailable',
-    label: 'Textbook PDF available',
-    shortLabel: 'Textbook',
-    description: 'Digital copy of the chapter textbook stored locally or online.',
+    description: 'Printed or notebook hard copy available.',
   },
   {
     key: 'questionBankAvailable',
-    label: 'Question bank available',
+    label: 'Question Bank',
     shortLabel: 'Q-Bank',
-    description: 'Practice questions or past-paper set collected.',
-  },
-  {
-    key: 'handwrittenNotesAvailable',
-    label: 'Handwritten notes available',
-    shortLabel: 'Handwritten',
-    description: 'Your own handwritten summary or class notes ready.',
-  },
-  {
-    key: 'printableVersionAvailable',
-    label: 'Printable version available',
-    shortLabel: 'Printable',
-    description: 'Clean print-ready layout prepared for printing.',
+    description: 'Question bank or practice problem set available.',
   },
 ];
 
@@ -255,6 +243,7 @@ export interface Subject {
   color: string;
   categories: string[];
   checklistLabels?: Partial<Record<MilestoneKey, string>>;
+  notesAvailabilityLabels?: NotesFlagDefinition[];
   enabledMilestones: MilestoneKey[];
   order: number;
   enabled: boolean;
@@ -304,6 +293,8 @@ export interface Chapter {
   questionBankAvailable?: boolean;
   handwrittenNotesAvailable?: boolean;
   printableVersionAvailable?: boolean;
+  notesAvailabilityLabels?: NotesFlagDefinition[];
+  customNotesFlags?: Record<string, boolean>;
   archived?: boolean;
   order: number;
   lastOpenedAt?: string;

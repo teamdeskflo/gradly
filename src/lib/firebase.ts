@@ -103,8 +103,14 @@ export function handleFirestoreError(
   operationType: OperationType,
   path: string | null
 ): never {
-  const errInfo: FirestoreErrorInfo = {
+  const errCode = (error && typeof error === 'object' && 'code' in error && typeof (error as { code?: unknown }).code === 'string')
+    ? (error as { code: string }).code
+    : '';
+  const errInfo = {
+    code: errCode,
     error: error instanceof Error ? error.message : String(error),
+    operation: operationType,
+    path,
     authInfo: {
       userId: auth.currentUser?.uid,
       email: auth.currentUser?.email,
@@ -117,10 +123,8 @@ export function handleFirestoreError(
           email: provider.email,
         })) || [],
     },
-    operationType,
-    path,
   };
-  console.error('Firestore Error:', JSON.stringify(errInfo));
+  console.error('Firestore Error [Code:', errCode || 'unknown', '| Operation:', operationType, '| Path:', path || 'unknown', ']:', JSON.stringify(errInfo));
   throw new Error(getUserFriendlyErrorMessage(error, 'Could not save changes. Please try again.'));
 }
 

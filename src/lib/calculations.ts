@@ -7,6 +7,7 @@ import {
   type MilestoneKey,
   NOTES_AVAILABILITY_FLAGS,
   type NotesAvailability,
+  type NotesFlagDefinition,
   type NotesFlagKey,
   type ResourceRecord,
   type Subject,
@@ -62,19 +63,39 @@ export function deriveAutoStatus(progress: ChapterProgressBreakdown): ChapterSta
   return 'Not started';
 }
 
-export function getChapterNotesFlag(chapter: Chapter, key: NotesFlagKey): boolean {
-  return chapter[key] === true;
+export function getChapterNotesFlag(chapter: Chapter, key: string): boolean {
+  if (!chapter) return false;
+  if ((chapter as unknown as Record<string, unknown>)[key] === true) return true;
+  if (chapter.customNotesFlags && chapter.customNotesFlags[key] === true) return true;
+  return false;
 }
 
-export function getNotesReadiness(chapter: Chapter): {
+export function getActiveNotesFlags(
+  chapter?: Pick<Chapter, 'notesAvailabilityLabels'> | null,
+  subject?: Pick<Subject, 'notesAvailabilityLabels'> | null
+): NotesFlagDefinition[] {
+  if (chapter?.notesAvailabilityLabels && chapter.notesAvailabilityLabels.length > 0) {
+    return chapter.notesAvailabilityLabels;
+  }
+  if (subject?.notesAvailabilityLabels && subject.notesAvailabilityLabels.length > 0) {
+    return subject.notesAvailabilityLabels;
+  }
+  return NOTES_AVAILABILITY_FLAGS;
+}
+
+export function getNotesReadiness(
+  chapter: Chapter,
+  subject?: Pick<Subject, 'notesAvailabilityLabels'> | null
+): {
   available: number;
   total: number;
   percentage: number;
 } {
-  const total = NOTES_AVAILABILITY_FLAGS.length;
+  const activeFlags = getActiveNotesFlags(chapter, subject);
+  const total = activeFlags.length;
   let available = 0;
-  for (const flag of NOTES_AVAILABILITY_FLAGS) {
-    if (chapter[flag.key] === true) available += 1;
+  for (const flag of activeFlags) {
+    if (getChapterNotesFlag(chapter, flag.key)) available += 1;
   }
   return {
     available,
