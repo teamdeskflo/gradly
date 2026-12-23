@@ -9,6 +9,7 @@ import {
   PenTool,
   Play,
   Plus,
+  RotateCcw,
   Sparkles,
   Timer,
 } from 'lucide-react';
@@ -26,6 +27,11 @@ import type {
   StudySessionRecord,
   StudyTaskRecord,
 } from '../types/planning';
+import type { RevisionItemRecord } from '../types/revision';
+import {
+  getRevisionBucket,
+  sortRevisionItemsByPriority,
+} from '../lib/revisionMath';
 import {
   addDaysToDateKey,
   expandCalendarItemsForRange,
@@ -55,6 +61,7 @@ interface HomeDashboardProps {
   tasks?: StudyTaskRecord[];
   scheduleEvents?: ScheduleEventRecord[];
   studySessions?: StudySessionRecord[];
+  revisionItems?: RevisionItemRecord[];
   activities: ActivityEvent[];
   onOpenPanel: (panel: MetricPanelId) => void;
   onNavigateRoute: (page: AppPageId, query?: RouteQuery) => void;
@@ -85,6 +92,7 @@ export function HomeDashboard({
   tasks = [],
   scheduleEvents = [],
   studySessions = [],
+  revisionItems = [],
   activities,
   onOpenPanel,
   onNavigateRoute,
@@ -194,6 +202,32 @@ export function HomeDashboard({
     return { todayMins, weekMins, count };
   }, [studySessions, todayKey]);
 
+  const dueRevisionQueue = useMemo(() => {
+    const active = revisionItems.filter((item) => {
+      const b = getRevisionBucket(item, todayKey);
+      return b === 'overdue' || b === 'due_today';
+    });
+    return sortRevisionItemsByPriority(active, {
+      todayKey,
+      chapterMap,
+      examDate: workspace.examDate,
+    });
+  }, [revisionItems, todayKey, chapterMap, workspace.examDate]);
+
+  const overdueRevisionCount = useMemo(
+    () => dueRevisionQueue.filter((r) => r.priority.overdueDays > 0).length,
+    [dueRevisionQueue]
+  );
+
+  const taskStatusCounts = useMemo(() => {
+    const open = tasks.filter((t) => !t.archived);
+    return {
+      todo: open.filter((t) => t.status === 'todo').length,
+      inProgress: open.filter((t) => t.status === 'in_progress').length,
+      done: open.filter((t) => t.status === 'completed').length,
+    };
+  }, [tasks]);
+
   const daysUntilExam = getDaysUntilDate(workspace.examDate);
   const fullGreetingName = (workspace.studentName || userDisplayName || '').trim();
   const firstName = fullGreetingName ? fullGreetingName.split(/\s+/)[0] : '';
@@ -248,9 +282,16 @@ export function HomeDashboard({
           <button
             type="button"
             onClick={() => onNavigateRoute('syllabus')}
-            className="inline-flex items-center gap-1.5 px-4 py-2.5 text-[15px] font-medium text-[#292723] dark:text-[#F5F0E6] bg-[#FCF9F4] dark:bg-[#191815] border border-[#DDD4C3] dark:border-[#2F2C27] hover:bg-[#EAE2D3] dark:hover:bg-[#24221E] rounded-xl transition-colors whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 px-3.5 sm:px-4 py-2.5 text-[15px] font-medium text-[#292723] dark:text-[#F5F0E6] bg-[#FCF9F4] dark:bg-[#191815] border border-[#DDD4C3] dark:border-[#2F2C27] hover:bg-[#EAE2D3] dark:hover:bg-[#24221E] rounded-xl transition-colors whitespace-nowrap"
           >
             Syllabus
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigateRoute('analytics')}
+            className="inline-flex items-center gap-1.5 px-3.5 sm:px-4 py-2.5 text-[15px] font-medium text-[#292723] dark:text-[#F5F0E6] bg-[#FCF9F4] dark:bg-[#191815] border border-[#DDD4C3] dark:border-[#2F2C27] hover:bg-[#EAE2D3] dark:hover:bg-[#24221E] rounded-xl transition-colors whitespace-nowrap"
+          >
+            Analytics
           </button>
         </div>
       </div>
@@ -1082,7 +1123,7 @@ export function HomeDashboard({
                 Today&apos;s Tasks &amp; Planner
               </h2>
               <p className="text-[13px] text-[#665F54] dark:text-[#A9A193] mt-0.5 tabular-nums">
-                {todaysAndOverdueTasks.length} due or planned · {unfinishedReviewCount} in review queue
+                {taskStatusCounts.todo} to do · {taskStatusCounts.inProgress} in progress · {taskStatusCounts.done} done · {unfinishedReviewCount} in daily review
               </p>
             </div>
             <div className="flex items-center gap-3 text-[13px] font-semibold">
@@ -1316,10 +1357,132 @@ export function HomeDashboard({
         </div>
       </section>
 
+      {/* Spaced-Revision Due Queue */}
+      <section
+        aria-label="Spaced Revision Queue"
+        className="bg-[#FCF9F4] dark:bg-[#191815] border border-[#DDD4C3] dark:border-[#2F2C27] rounded-2xl p-6 space-y-4"
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <h2 className="font-display text-[20px] font-semibold leading-[1.3] tracking-[-0.015em] flex items-center gap-2">
+              <RotateCcw className="w-5 h-5 text-[#FF6A00]" />
+              Spaced Revision Queue
+            </h2>
+            <p className="text-[13px] text-[#665F54] dark:text-[#A9A193] mt-0.5 tabular-nums">
+              {dueRevisionQueue.length} due now ({overdueRevisionCount} overdue) · Ranked by explained priority
+            </p>
+          </div>
+          <div className="flex items-center gap-3 text-[13px] font-semibold shrink-0">
+            <button
+              type="button"
+              onClick={() => onNavigateRoute('revision', { tab: 'settings' })}
+              className="text-[#665F54] dark:text-[#A9A193] hover:text-[#FF6A00]"
+            >
+              Intervals
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigateRoute('revision')}
+              className="inline-flex items-center gap-1 text-[#FF6A00] hover:underline"
+            >
+              Open Revision Centre <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+
+        {dueRevisionQueue.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-[#DDD4C3] dark:border-[#2F2C27] px-4 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <p className="text-[13px] text-[#665F54] dark:text-[#A9A193]">
+              No spaced revisions due today or overdue. Add chapters or configure custom intervals in Revision Centre.
+            </p>
+            <button
+              type="button"
+              onClick={() => onNavigateRoute('revision')}
+              className="px-3.5 py-1.5 text-[13px] font-semibold bg-[#FF6A00] text-[#292723] rounded-lg whitespace-nowrap shrink-0"
+            >
+              Open Revision Centre
+            </button>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+            {dueRevisionQueue.slice(0, 6).map(({ item, priority }) => {
+              const subj = item.subjectId ? subjectMap.get(item.subjectId) : undefined;
+              const ch = item.chapterId ? chapterMap.get(item.chapterId) : undefined;
+              return (
+                <div
+                  key={item.id}
+                  className={`rounded-xl border p-4 flex flex-col justify-between gap-2 ${
+                    priority.overdueDays > 0
+                      ? 'border-rose-500/60 bg-rose-500/[0.04] dark:bg-rose-950/20'
+                      : 'border-[#DDD4C3] dark:border-[#2F2C27] bg-[#F5F0E6] dark:bg-[#10100E]'
+                  }`}
+                >
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between gap-2 text-[11px] font-semibold">
+                      <span className="truncate text-[#665F54] dark:text-[#A9A193]">
+                        {subj?.name ?? 'General'}
+                      </span>
+                      <span
+                        className={`px-2 py-0.5 rounded tabular-nums shrink-0 ${
+                          priority.overdueDays > 0
+                            ? 'bg-rose-600 text-white'
+                            : 'bg-[#FF6A00] text-[#292723]'
+                        }`}
+                      >
+                        {priority.level} · {priority.score}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onNavigateRoute('revision', {
+                          revisionId: item.id,
+                          subject: item.subjectId || undefined,
+                        })
+                      }
+                      className="font-display text-[15px] font-bold text-[#292723] dark:text-[#F5F0E6] hover:text-[#FF6A00] text-left line-clamp-1"
+                    >
+                      {item.title}
+                    </button>
+                    <p className="text-[12px] text-[#665F54] dark:text-[#A9A193] line-clamp-2">
+                      {priority.explanation}
+                    </p>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 pt-1 text-[12px]">
+                    <span className="text-[#665F54] dark:text-[#A9A193] tabular-nums">
+                      Conf {item.currentConfidence > 0 ? `${item.currentConfidence}/5` : '—'}
+                    </span>
+                    <div className="flex items-center gap-2">
+                      {ch && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenChapter(ch)}
+                          className="font-medium text-[#665F54] dark:text-[#A9A193] hover:text-[#FF6A00]"
+                        >
+                          Chapter
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => onNavigateRoute('revision', { revisionId: item.id })}
+                        className="font-semibold text-[#FF6A00] hover:underline"
+                      >
+                        Revise
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
       <section className="bg-[#FCF9F4] dark:bg-[#191815] border border-[#DDD4C3] dark:border-[#2F2C27] rounded-2xl px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <p className="text-[13px] text-[#665F54] dark:text-[#A9A193] leading-relaxed">
           <span className="font-semibold text-[#292723] dark:text-[#F5F0E6]">Gradly Active Modules:</span>{' '}
-          Workspaces, Subjects &amp; Subject Workspaces (8 tabs), Syllabus &amp; Chapters with 14-item checklists and CSV import, Notes Studio (A4 templates, rich editor, Assamese &amp; math PDF/DOCX export, Gemini &amp; OpenAI), AI Study Assistant, Tasks &amp; Daily Planner with explicit Daily Review, Timetable &amp; Calendar, Focus Timer &amp; Study Sessions, and Notes Library &amp; Resources.
+          Workspaces, Subjects &amp; Subject Workspaces (8 tabs), Syllabus &amp; Chapters with 14-item checklists and CSV import, Notes Studio (A4 templates, rich editor, Assamese &amp; math PDF/DOCX export, Gemini &amp; OpenAI), AI Study Assistant, Kanban &amp; List Tasks, Dedicated Daily Planner &amp; Review, Spaced Revision Centre, Timetable &amp; Calendar, Focus Timer &amp; Study Sessions, and Notes Library &amp; Resources.
         </p>
         <button
           type="button"

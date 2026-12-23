@@ -14,14 +14,35 @@ const require = createRequire(import.meta.url);
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const PDFDocument = require('pdfkit');
-const mammoth = require('mammoth');
-const { PDFParse } = require('pdf-parse') as {
-  PDFParse: new (opts: { data: Buffer | Uint8Array }) => {
-    getText: () => Promise<{ text: string; total: number }>;
-    destroy: () => Promise<void>;
-  };
+type PdfParseConstructor = new (opts: { data: Buffer | Uint8Array }) => {
+  getText: () => Promise<{ text: string; total: number }>;
+  destroy: () => Promise<void>;
 };
+
+let cachedPdfDocument: typeof import('pdfkit') | null = null;
+function getPdfDocumentClass(): typeof import('pdfkit') {
+  if (!cachedPdfDocument) {
+    cachedPdfDocument = require('pdfkit');
+  }
+  return cachedPdfDocument!;
+}
+
+let cachedMammoth: { extractRawText: (opts: { buffer: Buffer }) => Promise<{ value?: string }> } | null = null;
+function getMammoth() {
+  if (!cachedMammoth) {
+    cachedMammoth = require('mammoth');
+  }
+  return cachedMammoth!;
+}
+
+let cachedPdfParse: PdfParseConstructor | null = null;
+function getPdfParseClass(): PdfParseConstructor {
+  if (!cachedPdfParse) {
+    const mod = require('pdf-parse') as { PDFParse: PdfParseConstructor };
+    cachedPdfParse = mod.PDFParse;
+  }
+  return cachedPdfParse;
+}
 
 // Resolve target Firebase project ID strictly for Gradly (no Deskflo fallback)
 const BLOCKED_LEGACY_PROJECT_ID = 'gen-lang-client-0251191558';
@@ -541,6 +562,7 @@ export async function fetchUrlSafely(rawUrl: string): Promise<FetchedUrlResult> 
           'UNREADABLE_CONTENT'
         );
       }
+      const PDFParse = getPdfParseClass();
       const parser = new PDFParse({ data: buf });
       let parsedText = '';
       let pageCount = 0;
@@ -589,6 +611,7 @@ export async function fetchUrlSafely(rawUrl: string): Promise<FetchedUrlResult> 
     const buf = await readResponseWithLimit(resp, MAX_HTML_URL_BYTES, 'Web page');
     // Sniff magic bytes in case server mislabelled a PDF as text/plain or application/octet-stream
     if (buf.subarray(0, 5).toString('latin1') === '%PDF-') {
+      const PDFParse = getPdfParseClass();
       const parser = new PDFParse({ data: buf });
       let parsedText = '';
       let pageCount = 0;
@@ -729,7 +752,7 @@ const FONT_PATHS = {
   mathRegular: existingFont('NotoSansMath-Regular.ttf', ''),
 };
 
-function registerNotoFonts(doc: InstanceType<typeof PDFDocument>): void {
+function registerNotoFonts(doc: { registerFont: (name: string, src: string) => unknown }): void {
   const tryRegister = (name: string, p: string) => {
     if (p && p.endsWith('.ttf') && fs.existsSync(p)) {
       doc.registerFont(name, p);
@@ -1237,6 +1260,7 @@ export async function renderA4PdfBuffer(payload: PdfExportPayload): Promise<Buff
   const useSerif = /serif/i.test(design.fontFamily || '');
   const inkFriendly = Boolean(design.inkFriendly);
 
+  const PDFDocument = getPdfDocumentClass();
   const doc = new PDFDocument({
     size: 'A4',
     bufferPages: true,
@@ -1811,6 +1835,7 @@ export function createGradlyServer() {
           res.status(400).json({ error: 'PDF exceeds 10 MB limit for text extraction.' });
           return;
         }
+        const PDFParse = getPdfParseClass();
         const parser = new PDFParse({ data: buf });
         let parsedText = '';
         try {
@@ -1843,7 +1868,7 @@ export function createGradlyServer() {
           return;
         }
         const buf = Buffer.from(base64Data, 'base64');
-        const result = (await mammoth.extractRawText({ buffer: buf })) as { value?: string };
+        const result = await getMammoth().extractRawText({ buffer: buf });
         const extracted = (result.value || '').trim().slice(0, 60000);
         res.json({
           status: extracted ? 'ready' : 'error',
@@ -3580,7 +3605,11 @@ async function startServer() {
   });
 }
 
-if (process.env.GRADLY_NO_LISTEN !== '1') {
+if (
+  process.env.GRADLY_NO_LISTEN !== '1' &&
+  !process.env.VERCEL &&
+  !process.env.AWS_LAMBDA_FUNCTION_NAME
+) {
   startServer().catch((err) => {
     console.error('Fatal server startup error:', err);
     process.exit(1);

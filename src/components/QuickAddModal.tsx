@@ -24,7 +24,7 @@ interface QuickAddModalProps {
   onClose: () => void;
   onAddChapter: (input: CreateChapterInput) => Promise<void>;
   onAddSubject: (input: SubjectInput) => Promise<void>;
-  onAddTask?: (input: CreateStudyTaskInput) => Promise<void>;
+  onAddTask?: (input: CreateStudyTaskInput) => Promise<unknown>;
 }
 
 export function QuickAddModal({

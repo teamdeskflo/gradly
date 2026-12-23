@@ -447,7 +447,10 @@ export interface ActivityEvent {
     | 'task'
     | 'schedule_event'
     | 'study_session'
-    | 'daily_review';
+    | 'daily_review'
+    | 'revision_item'
+    | 'revision_log'
+    | 'revision_settings';
   entityId?: string;
   entityTitle: string;
   createdAt?: Timestamp | null;
@@ -472,11 +475,11 @@ export const NAV_ITEMS: NavItemConfig[] = [
   { id: 'timetable', label: 'Timetable', group: 'Planning', stage: 3, built: true },
   { id: 'calendar', label: 'Calendar', group: 'Planning', stage: 3, built: true },
   { id: 'sessions', label: 'Study Sessions', group: 'Planning', stage: 3, built: true },
-  { id: 'revision', label: 'Revision Centre', group: 'Planning', stage: 3, built: false },
+  { id: 'revision', label: 'Revision Centre', group: 'Planning', stage: 3, built: true },
   { id: 'questions', label: 'Question Bank', group: 'Assessment', stage: 4, built: false },
   { id: 'mistakes', label: 'Mistake Notebook', group: 'Assessment', stage: 4, built: false },
   { id: 'tests', label: 'Tests & Exams', group: 'Assessment', stage: 4, built: false },
-  { id: 'analytics', label: 'Analytics', group: 'Assessment', stage: 4, built: false },
+  { id: 'analytics', label: 'Analytics', group: 'Assessment', stage: 4, built: true },
   { id: 'ai', label: 'AI Assistant', group: 'Intelligence', stage: 5, built: true },
   { id: 'integrations', label: 'Resources & Integrations', group: 'Intelligence', stage: 5, built: false },
   { id: 'settings', label: 'Settings', group: 'System', stage: 1, built: true },

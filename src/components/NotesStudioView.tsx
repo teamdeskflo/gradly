@@ -41,7 +41,7 @@ import type { CreateGenerationJobInput } from '../lib/notesStudioService';
 import type { AppPageId, RouteQuery } from '../lib/router';
 import { countWords } from '../lib/studioBlocks';
 import { generateA4DocxBlob } from '../lib/exportDocx';
-import { exportNotePdfBlob } from '../lib/studioApi';
+import { exportNoteViaPrintPdf, type PdfExportProgress } from '../lib/printPdfExport';
 import { Breadcrumbs } from './Breadcrumbs';
 import { ConfirmDialog } from './ConfirmDialog';
 import { StudioA4Preview } from './StudioA4Preview';
@@ -222,6 +222,8 @@ export function NotesStudioView({
   const lastPersistedSigRef = useRef<string>('');
 
   const [exportingPdf, setExportingPdf] = useState(false);
+  const [pdfProgress, setPdfProgress] = useState<PdfExportProgress | null>(null);
+  const [pdfError, setPdfError] = useState<string | null>(null);
   const [exportingDocx, setExportingDocx] = useState(false);
   const [confirmDeleteNote, setConfirmDeleteNote] = useState<StudioNoteRecord | null>(null);
   const [libraryModalOpen, setLibraryModalOpen] = useState(false);
@@ -425,26 +427,34 @@ export function NotesStudioView({
   const handleExportPdf = async () => {
     if (!activeNote) return;
     setExportingPdf(true);
+    setPdfError(null);
+    setPdfProgress({
+      stage: 'layout',
+      percent: 10,
+      message: 'Preparing A4 layout, equations, and tables…',
+    });
+    // Persist edits in the background without blocking mobile print user activation
+    void flushSaveNow().catch(() => {});
     try {
-      await flushSaveNow();
-      const blob = await exportNotePdfBlob({
+      const result = await exportNoteViaPrintPdf({
         title: draftTitle.trim() || 'Gradly Study Notes',
         subjectName: activeSubjectObj?.name,
         chapterTitle: activeChapterObj?.title,
-        templateId: draftTemplateId,
         design: draftDesign,
         content: draftContent,
+        onProgress: (prog) => setPdfProgress(prog),
       });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      const slug = (draftTitle || 'gradly-notes').replace(/[^a-zA-Z0-9_-]+/g, '-').slice(0, 60);
-      a.download = `${slug || 'gradly-notes'}.pdf`;
-      a.click();
-      URL.revokeObjectURL(url);
-      onNotify('success', 'Exported real A4 PDF with selectable text.');
+      if (result.warnings.length > 0) {
+        onNotify('error', result.warnings[0]);
+      } else {
+        onNotify('success', 'Print dialog opened — choose "Save as PDF" for crisp A4 output.');
+      }
     } catch (err) {
-      onNotify('error', err instanceof Error ? err.message : 'PDF export failed.');
+      const message =
+        err instanceof Error ? err.message : 'PDF export failed. Please try again.';
+      setPdfError(message);
+      setPdfProgress(null);
+      onNotify('error', message);
     } finally {
       setExportingPdf(false);
     }
@@ -856,6 +866,10 @@ export function NotesStudioView({
               onExportPdf={handleExportPdf}
               onExportDocx={handleExportDocx}
               exportingPdf={exportingPdf}
+              pdfProgress={pdfProgress}
+              pdfError={pdfError}
+              onClearPdfError={() => setPdfError(null)}
+              onClearPdfProgress={() => setPdfProgress(null)}
               exportingDocx={exportingDocx}
             />
           )}

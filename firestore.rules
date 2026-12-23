@@ -134,6 +134,12 @@ service cloud.firestore {
         && getAfter(/databases/$(database)/documents/assistantThreads/$(threadId)).data.ownerId == request.auth.uid;
     }
 
+    function isOwnedRevisionItem(itemId) {
+      return isValidId(itemId)
+        && existsAfter(/databases/$(database)/documents/revisionItems/$(itemId))
+        && getAfter(/databases/$(database)/documents/revisionItems/$(itemId)).data.ownerId == request.auth.uid;
+    }
+
     function isValidAssistantMode(m) {
       return m in [
         'chat', 'explain', 'summarise', 'flashcards', 'quizzes',
@@ -578,7 +584,8 @@ service cloud.firestore {
         && data.entityType in [
           'workspace', 'subject', 'section', 'chapter', 'topic',
           'resource', 'folder', 'studio_note', 'ai_settings', 'ai_assistant', 'settings',
-          'task', 'schedule_event', 'study_session', 'daily_review'
+          'task', 'schedule_event', 'study_session', 'daily_review',
+          'revision_item', 'revision_log', 'revision_settings'
         ]
         && (!('entityId' in data) || isOptionalId(data.entityId))
         && data.entityTitle is string && data.entityTitle.size() <= 160
@@ -725,6 +732,86 @@ service cloud.firestore {
         && data.archived is bool
         && data.createdAt == request.time
         && data.updatedAt == request.time;
+    }
+
+    function isValidRevisionSettings(data) {
+      return data.keys().hasAll([
+          'ownerId', 'workspaceId', 'defaultIntervals', 'autoAdjustByConfidence',
+          'targetConfidence', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'workspaceId', 'defaultIntervals', 'autoAdjustByConfidence',
+          'targetConfidence', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId == request.auth.uid
+        && isOwnedWorkspace(data.workspaceId)
+        && data.defaultIntervals is list && data.defaultIntervals.size() >= 1 && data.defaultIntervals.size() <= 12
+        && data.autoAdjustByConfidence is bool
+        && data.targetConfidence is number && data.targetConfidence >= 1 && data.targetConfidence <= 5
+        && data.createdAt == request.time
+        && data.updatedAt == request.time;
+    }
+
+    function isValidRevisionItem(data) {
+      return data.keys().hasAll([
+          'ownerId', 'workspaceId', 'subjectId', 'chapterId', 'topicId', 'title', 'notes',
+          'intervals', 'currentStepIndex', 'dueDate', 'lastReviewedAt',
+          'confidenceBefore', 'confidenceAfter', 'currentConfidence', 'importance',
+          'reviewCount', 'rescheduleCount', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'workspaceId', 'subjectId', 'chapterId', 'topicId', 'title', 'notes',
+          'intervals', 'currentStepIndex', 'dueDate', 'lastReviewedAt',
+          'confidenceBefore', 'confidenceAfter', 'currentConfidence', 'importance',
+          'reviewCount', 'rescheduleCount', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId == request.auth.uid
+        && isOwnedWorkspace(data.workspaceId)
+        && isOptionalId(data.subjectId)
+        && isOptionalId(data.chapterId)
+        && isOptionalId(data.topicId)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.notes is string && data.notes.size() <= 2000
+        && data.intervals is list && data.intervals.size() >= 1 && data.intervals.size() <= 12
+        && data.currentStepIndex is number && data.currentStepIndex >= 0 && data.currentStepIndex <= 11
+        && data.dueDate is string && data.dueDate.size() >= 1 && data.dueDate.size() <= 20
+        && data.lastReviewedAt is string && data.lastReviewedAt.size() <= 40
+        && data.confidenceBefore is number && data.confidenceBefore >= 0 && data.confidenceBefore <= 5
+        && data.confidenceAfter is number && data.confidenceAfter >= 0 && data.confidenceAfter <= 5
+        && data.currentConfidence is number && data.currentConfidence >= 0 && data.currentConfidence <= 5
+        && data.importance is number && data.importance >= 1 && data.importance <= 5
+        && data.reviewCount is number && data.reviewCount >= 0 && data.reviewCount <= 10000
+        && data.rescheduleCount is number && data.rescheduleCount >= 0 && data.rescheduleCount <= 10000
+        && data.status in ['active', 'paused', 'mastered', 'archived']
+        && data.createdAt == request.time
+        && data.updatedAt == request.time;
+    }
+
+    function isValidRevisionLog(data) {
+      return data.keys().hasAll([
+          'ownerId', 'workspaceId', 'revisionItemId', 'subjectId', 'chapterId', 'itemTitle',
+          'action', 'scheduledForDate', 'nextDueDate', 'confidenceBefore', 'confidenceAfter',
+          'intervalDaysUsed', 'reason', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'workspaceId', 'revisionItemId', 'subjectId', 'chapterId', 'itemTitle',
+          'action', 'scheduledForDate', 'nextDueDate', 'confidenceBefore', 'confidenceAfter',
+          'intervalDaysUsed', 'reason', 'createdAt'
+        ])
+        && data.ownerId == request.auth.uid
+        && isOwnedWorkspace(data.workspaceId)
+        && isOwnedRevisionItem(data.revisionItemId)
+        && isOptionalId(data.subjectId)
+        && isOptionalId(data.chapterId)
+        && data.itemTitle is string && data.itemTitle.size() >= 1 && data.itemTitle.size() <= 160
+        && data.action in ['created', 'reviewed', 'rescheduled', 'interval_edited', 'paused', 'resumed', 'mastered', 'archived']
+        && data.scheduledForDate is string && data.scheduledForDate.size() <= 20
+        && data.nextDueDate is string && data.nextDueDate.size() <= 20
+        && data.confidenceBefore is number && data.confidenceBefore >= 0 && data.confidenceBefore <= 5
+        && data.confidenceAfter is number && data.confidenceAfter >= 0 && data.confidenceAfter <= 5
+        && data.intervalDaysUsed is number && data.intervalDaysUsed >= 0 && data.intervalDaysUsed <= 3650
+        && data.reason is string && data.reason.size() <= 600
+        && data.createdAt == request.time;
     }
 
     // -------------------------------------------------------------------------
@@ -1081,6 +1168,51 @@ service cloud.firestore {
           'notes', 'focusRating', 'archived', 'updatedAt'
         ]);
       allow delete: if isVerified() && isValidId(sessionId) && existing().ownerId == request.auth.uid;
+    }
+
+    match /revisionSettings/{workspaceId} {
+      allow get: if isValidId(workspaceId) && isSignedIn() && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isVerified() && isValidId(workspaceId) && isValidRevisionSettings(incoming()) && incoming().workspaceId == workspaceId;
+      allow update: if isVerified()
+        && isValidId(workspaceId)
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().workspaceId == existing().workspaceId
+        && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'defaultIntervals', 'autoAdjustByConfidence', 'targetConfidence', 'updatedAt'
+        ]);
+      allow delete: if isVerified() && isValidId(workspaceId) && existing().ownerId == request.auth.uid;
+    }
+
+    match /revisionItems/{itemId} {
+      allow get: if isValidId(itemId) && isSignedIn() && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isVerified() && isValidId(itemId) && isValidRevisionItem(incoming());
+      allow update: if isVerified()
+        && isValidId(itemId)
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().workspaceId == existing().workspaceId
+        && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'subjectId', 'chapterId', 'topicId', 'title', 'notes', 'intervals',
+          'currentStepIndex', 'dueDate', 'lastReviewedAt', 'confidenceBefore',
+          'confidenceAfter', 'currentConfidence', 'importance', 'reviewCount',
+          'rescheduleCount', 'status', 'updatedAt'
+        ]);
+      allow delete: if isVerified() && isValidId(itemId) && existing().ownerId == request.auth.uid;
+    }
+
+    match /revisionLogs/{logId} {
+      allow get: if isValidId(logId) && isSignedIn() && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isVerified() && isValidId(logId) && isValidRevisionLog(incoming());
+      allow update: if false;
+      allow delete: if isVerified() && isValidId(logId) && existing().ownerId == request.auth.uid;
     }
 
     match /activityEvents/{eventId} {

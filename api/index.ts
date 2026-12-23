@@ -1,5 +1,4 @@
-process.env.GRADLY_NO_LISTEN = '1';
-
+import './no-listen.ts';
 import { createGradlyServer } from '../server.ts';
 
 const app = createGradlyServer();

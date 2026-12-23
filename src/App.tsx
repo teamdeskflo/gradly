@@ -111,8 +111,10 @@ import {
   getLocalDateKey,
   pauseFocusTimer,
   resumeFocusTimer,
+  type KanbanMovePatch,
 } from './lib/planningMath';
 import {
+  batchUpdateTaskPositions,
   bulkDeleteStudyTasks,
   bulkUpdateStudyTasks,
   createScheduleEvent,
@@ -123,6 +125,7 @@ import {
   deleteStudyTask,
   loadLocalPlanningCache,
   loadPersistedTimer,
+  restoreStudyTask,
   saveDailyReview,
   savePersistedTimer,
   updateScheduleEvent,
@@ -132,6 +135,22 @@ import {
   type CreateStudySessionInput,
   type CreateStudyTaskInput,
 } from './lib/planningService';
+import type {
+  RevisionItemRecord,
+  RevisionLogRecord,
+  RevisionSettingsRecord,
+} from './types/revision';
+import {
+  createRevisionItem,
+  deleteRevisionItem,
+  getDefaultRevisionSettings,
+  loadLocalRevisionCache,
+  logRevisionReview,
+  rescheduleRevisionItem,
+  saveRevisionSettings,
+  updateRevisionItem,
+  type CreateRevisionItemInput,
+} from './lib/revisionService';
 import type {
   GenerationStepKey,
   StudioGenerationJob,
@@ -209,9 +228,12 @@ import { MetricDetailDrawer } from './components/MetricDetailDrawer';
 import { NotesStudioView } from './components/NotesStudioView';
 import { NotesTrackerView } from './components/NotesTrackerView';
 import { OverallProgressView } from './components/OverallProgressView';
+import { ParentTeacherAnalyticsView } from './components/ParentTeacherAnalyticsView';
 import { QuickAddModal } from './components/QuickAddModal';
 import { ResourceDetailDrawer } from './components/ResourceDetailDrawer';
 import { ResourceFormModal } from './components/ResourceFormModal';
+import { DailyPlannerView } from './components/DailyPlannerView';
+import { RevisionEngineView } from './components/RevisionEngineView';
 import { SettingsView } from './components/SettingsView';
 import { StagePlaceholderView } from './components/StagePlaceholderView';
 import { StudySessionBar } from './components/StudySessionBar';
@@ -219,7 +241,7 @@ import { StudySessionsView } from './components/StudySessionsView';
 import { SubjectsView } from './components/SubjectsView';
 import { SubjectWorkspaceView } from './components/SubjectWorkspaceView';
 import { SyllabusView } from './components/SyllabusView';
-import { TasksPlannerView } from './components/TasksPlannerView';
+import { TasksView } from './components/TasksView';
 import { Toast, type ToastMessage } from './components/Toast';
 import { WorkspaceSetup } from './components/WorkspaceSetup';
 
@@ -305,6 +327,7 @@ function getParentRoute(route: AppRoute): AppRoute {
       return { page: 'home', query: {} };
     case 'tasks':
     case 'planner':
+    case 'revision':
     case 'timetable':
     case 'calendar':
     case 'sessions':
@@ -365,6 +388,10 @@ function GradlyApp() {
   const [scheduleEvents, setScheduleEvents] = useState<ScheduleEventRecord[]>([]);
   const [studySessions, setStudySessions] = useState<StudySessionRecord[]>([]);
   const [planningRulesBlocked, setPlanningRulesBlocked] = useState(false);
+  const [revisionItems, setRevisionItems] = useState<RevisionItemRecord[]>([]);
+  const [revisionLogs, setRevisionLogs] = useState<RevisionLogRecord[]>([]);
+  const [revisionSettings, setRevisionSettings] = useState<RevisionSettingsRecord | null>(null);
+  const [revisionRulesBlocked, setRevisionRulesBlocked] = useState(false);
   const [activities, setActivities] = useState<ActivityEvent[]>([]);
 
   const jobAbortCtrlsRef = useRef<Map<string, AbortController>>(new Map());
@@ -648,6 +675,10 @@ function GradlyApp() {
         setScheduleEvents([]);
         setStudySessions([]);
         setPlanningRulesBlocked(false);
+        setRevisionItems([]);
+        setRevisionLogs([]);
+        setRevisionSettings(null);
+        setRevisionRulesBlocked(false);
         setActivities([]);
         setOpenChapterId(null);
         setOpenResourceId(null);
@@ -720,6 +751,10 @@ function GradlyApp() {
       setScheduleEvents([]);
       setStudySessions([]);
       setPlanningRulesBlocked(false);
+      setRevisionItems([]);
+      setRevisionLogs([]);
+      setRevisionSettings(null);
+      setRevisionRulesBlocked(false);
       setActiveTimer(null);
       setActivities([]);
       return;
@@ -1009,6 +1044,78 @@ function GradlyApp() {
       }
     );
 
+    const unsubRevisionSettings = onSnapshot(
+      query(
+        collection(db, 'revisionSettings'),
+        where('ownerId', '==', uid),
+        where('workspaceId', '==', wsId),
+        limit(10)
+      ),
+      (snap) => {
+        const docSnap = snap.docs[0];
+        setRevisionSettings(
+          docSnap
+            ? ({ id: docSnap.id, ...(docSnap.data() as Omit<RevisionSettingsRecord, 'id'>) })
+            : null
+        );
+      },
+      (err) => {
+        const code = extractFirebaseErrorCode(err);
+        if (code === 'permission-denied') {
+          setRevisionRulesBlocked(true);
+          setRevisionSettings(loadLocalRevisionCache(uid, wsId).settings);
+          return;
+        }
+        reportListenerError(err, 'revisionSettings');
+      }
+    );
+
+    const unsubRevisionItems = onSnapshot(
+      query(
+        collection(db, 'revisionItems'),
+        where('ownerId', '==', uid),
+        where('workspaceId', '==', wsId),
+        limit(500)
+      ),
+      (snap) => {
+        setRevisionItems(
+          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<RevisionItemRecord, 'id'>) }))
+        );
+      },
+      (err) => {
+        const code = extractFirebaseErrorCode(err);
+        if (code === 'permission-denied') {
+          setRevisionRulesBlocked(true);
+          setRevisionItems(loadLocalRevisionCache(uid, wsId).items);
+          return;
+        }
+        reportListenerError(err, 'revisionItems');
+      }
+    );
+
+    const unsubRevisionLogs = onSnapshot(
+      query(
+        collection(db, 'revisionLogs'),
+        where('ownerId', '==', uid),
+        where('workspaceId', '==', wsId),
+        limit(500)
+      ),
+      (snap) => {
+        setRevisionLogs(
+          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<RevisionLogRecord, 'id'>) }))
+        );
+      },
+      (err) => {
+        const code = extractFirebaseErrorCode(err);
+        if (code === 'permission-denied') {
+          setRevisionRulesBlocked(true);
+          setRevisionLogs(loadLocalRevisionCache(uid, wsId).logs);
+          return;
+        }
+        reportListenerError(err, 'revisionLogs');
+      }
+    );
+
     const unsubActivity = onSnapshot(
       query(
         collection(db, 'activityEvents'),
@@ -1054,6 +1161,9 @@ function GradlyApp() {
       unsubDailyReviews();
       unsubScheduleEvents();
       unsubStudySessions();
+      unsubRevisionSettings();
+      unsubRevisionItems();
+      unsubRevisionLogs();
       unsubActivity();
     };
   }, [authReady, uid, wsId, reportListenerError]);
@@ -2286,14 +2396,15 @@ function GradlyApp() {
     setPlanningRulesBlocked(true);
   };
 
-  const handleCreateTask = async (input: CreateStudyTaskInput) => {
-    await runMutation(async () => {
+  const handleCreateTask = async (input: CreateStudyTaskInput): Promise<StudyTaskRecord> => {
+    return runMutation(async () => {
       const res = await createStudyTask(user.uid, workspace.id, input, {
         onRulesBlocked: handlePlanningRulesBlocked,
       });
       if (res.persistedLocally || planningRulesBlocked) {
         syncLocalPlanningState();
       }
+      return res.record;
     }, `Added task "${input.title}"`);
   };
 
@@ -2311,6 +2422,28 @@ function GradlyApp() {
         syncLocalPlanningState();
       }
     });
+  };
+
+  const handleBatchUpdateTaskPositions = async (patches: KanbanMovePatch[]) => {
+    await runMutation(async () => {
+      const res = await batchUpdateTaskPositions(user.uid, workspace.id, patches, {
+        onRulesBlocked: handlePlanningRulesBlocked,
+      });
+      if (res.persistedLocally || planningRulesBlocked) {
+        syncLocalPlanningState();
+      }
+    });
+  };
+
+  const handleRestoreTask = async (task: StudyTaskRecord) => {
+    await runMutation(async () => {
+      const res = await restoreStudyTask(user.uid, workspace.id, task, {
+        onRulesBlocked: handlePlanningRulesBlocked,
+      });
+      if (res.persistedLocally || planningRulesBlocked) {
+        syncLocalPlanningState();
+      }
+    }, `Restored "${task.title}"`);
   };
 
   const handleBulkUpdateTasks = async (
@@ -2501,6 +2634,134 @@ function GradlyApp() {
     await handleUpdateTask(task.id, { status: nextStatus });
   };
 
+  const effectiveRevisionSettings =
+    revisionSettings ?? getDefaultRevisionSettings(user.uid, workspace.id);
+
+  const syncLocalRevisionState = () => {
+    const cache = loadLocalRevisionCache(user.uid, workspace.id);
+    if (cache.settings) setRevisionSettings(cache.settings);
+    setRevisionItems(cache.items);
+    setRevisionLogs(cache.logs);
+  };
+
+  const handleRevisionRulesBlocked = () => {
+    setRevisionRulesBlocked(true);
+  };
+
+  const handleSaveRevisionSettings = async (input: {
+    defaultIntervals: number[];
+    autoAdjustByConfidence: boolean;
+    targetConfidence: number;
+  }) => {
+    await runMutation(async () => {
+      const res = await saveRevisionSettings(
+        user.uid,
+        workspace.id,
+        input,
+        revisionSettings?.createdAt,
+        { onRulesBlocked: handleRevisionRulesBlocked }
+      );
+      if (res.persistedLocally || revisionRulesBlocked) {
+        syncLocalRevisionState();
+      }
+    }, 'Saved spaced-revision intervals');
+  };
+
+  const handleCreateRevisionItem = async (input: CreateRevisionItemInput) => {
+    await runMutation(async () => {
+      const res = await createRevisionItem(
+        user.uid,
+        workspace.id,
+        input,
+        effectiveRevisionSettings,
+        { onRulesBlocked: handleRevisionRulesBlocked }
+      );
+      if (res.persistedLocally || revisionRulesBlocked) {
+        syncLocalRevisionState();
+      }
+    }, `Scheduled "${input.title}"`);
+  };
+
+  const handleLogRevisionReview = async (
+    item: RevisionItemRecord,
+    input: {
+      confidenceBefore: number;
+      confidenceAfter: number;
+      notes?: string;
+      customNextDueDate?: string;
+      customStepIndex?: number;
+      intervalsOverride?: number[];
+      markMastered?: boolean;
+    }
+  ) => {
+    const linkedCh = item.chapterId ? chapters.find((c) => c.id === item.chapterId) ?? null : null;
+    await runMutation(async () => {
+      const res = await logRevisionReview(
+        user.uid,
+        workspace.id,
+        item,
+        input,
+        effectiveRevisionSettings,
+        linkedCh,
+        { onRulesBlocked: handleRevisionRulesBlocked }
+      );
+      if (res.persistedLocally || revisionRulesBlocked) {
+        syncLocalRevisionState();
+      }
+    }, 'Logged revision check-in');
+  };
+
+  const handleRescheduleRevisionItem = async (
+    item: RevisionItemRecord,
+    newDueDate: string,
+    reason?: string
+  ) => {
+    await runMutation(async () => {
+      const res = await rescheduleRevisionItem(
+        user.uid,
+        workspace.id,
+        item,
+        newDueDate,
+        reason,
+        { onRulesBlocked: handleRevisionRulesBlocked }
+      );
+      if (res.persistedLocally || revisionRulesBlocked) {
+        syncLocalRevisionState();
+      }
+    }, `Rescheduled "${item.title}" (history preserved)`);
+  };
+
+  const handleUpdateRevisionItem = async (
+    item: RevisionItemRecord,
+    updates: Parameters<typeof updateRevisionItem>[3],
+    logReason?: string
+  ) => {
+    await runMutation(async () => {
+      const res = await updateRevisionItem(
+        user.uid,
+        workspace.id,
+        item,
+        updates,
+        logReason,
+        { onRulesBlocked: handleRevisionRulesBlocked }
+      );
+      if (res.persistedLocally || revisionRulesBlocked) {
+        syncLocalRevisionState();
+      }
+    }, 'Updated revision item');
+  };
+
+  const handleDeleteRevisionItem = async (item: RevisionItemRecord) => {
+    await runMutation(async () => {
+      const res = await deleteRevisionItem(user.uid, workspace.id, item, {
+        onRulesBlocked: handleRevisionRulesBlocked,
+      });
+      if (res.persistedLocally || revisionRulesBlocked) {
+        syncLocalRevisionState();
+      }
+    }, `Removed "${item.title}"`);
+  };
+
   const breadcrumbLabel =
     route.page === 'progress'
       ? 'Overall Syllabus'
@@ -2513,15 +2774,19 @@ function GradlyApp() {
       : route.page === 'notesStudio'
       ? 'Notes Studio'
       : route.page === 'tasks'
-      ? 'Tasks & Action List'
+      ? 'Tasks & Action Board'
       : route.page === 'planner'
       ? 'Daily Planner'
+      : route.page === 'revision'
+      ? 'Revision Centre'
       : route.page === 'timetable'
       ? 'Weekly Timetable'
       : route.page === 'calendar'
       ? 'Calendar & Tests'
       : route.page === 'sessions'
       ? 'Study Sessions'
+      : route.page === 'analytics'
+      ? 'Parent & Teacher Analytics'
       : route.page === 'mistakes'
       ? 'Mistake Notebook'
       : undefined;
@@ -2583,6 +2848,7 @@ function GradlyApp() {
             tasks={tasks}
             scheduleEvents={scheduleEvents}
             studySessions={studySessions}
+            revisionItems={revisionItems}
             activities={activities}
             onOpenPanel={setActivePanel}
             onNavigateRoute={navigateRoute}
@@ -2817,6 +3083,7 @@ function GradlyApp() {
               tasks={tasks}
               scheduleEvents={scheduleEvents}
               studySessions={studySessions}
+              revisionItems={revisionItems}
               activeTab={
                 (['overview', 'syllabus', 'notes', 'resources', 'practice', 'revision', 'tests', 'analytics'].includes(
                   route.query.tab ?? ''
@@ -3049,20 +3316,15 @@ function GradlyApp() {
           />
         )}
 
-        {(route.page === 'tasks' || route.page === 'planner') && (
-          <TasksPlannerView
-            mode={route.page}
+        {route.page === 'tasks' && (
+          <TasksView
+            uid={user.uid}
             workspace={workspace}
             subjects={subjects}
             chapters={chapters}
             topics={topics}
             tasks={tasks}
-            dailyReviews={dailyReviews}
-            scheduleEvents={scheduleEvents}
-            studySessions={studySessions}
             rulesBlocked={planningRulesBlocked}
-            initialTab={route.query.tab}
-            initialDate={route.query.date}
             initialTaskId={route.query.taskId}
             initialSubjectId={route.query.subject}
             initialChapterId={route.query.chapter}
@@ -3072,10 +3334,60 @@ function GradlyApp() {
             onStartTaskSession={handleStartTaskSession}
             onCreateTask={handleCreateTask}
             onUpdateTask={handleUpdateTask}
+            onBatchUpdateTaskPositions={handleBatchUpdateTaskPositions}
             onBulkUpdateTasks={handleBulkUpdateTasks}
             onDeleteTask={handleDeleteTask}
+            onRestoreTask={handleRestoreTask}
             onBulkDeleteTasks={handleBulkDeleteTasks}
+          />
+        )}
+
+        {route.page === 'planner' && (
+          <DailyPlannerView
+            workspace={workspace}
+            subjects={subjects}
+            chapters={chapters}
+            tasks={tasks}
+            dailyReviews={dailyReviews}
+            scheduleEvents={scheduleEvents}
+            studySessions={studySessions}
+            rulesBlocked={planningRulesBlocked}
+            initialTab={route.query.tab}
+            initialDate={route.query.date}
+            onNavigateRoute={navigateRoute}
+            onBack={handleBack}
+            onOpenChapter={handleOpenChapter}
+            onStartTaskSession={handleStartTaskSession}
+            onCreateTask={handleCreateTask}
+            onUpdateTask={handleUpdateTask}
             onSaveDailyReview={handleSaveDailyReview}
+          />
+        )}
+
+        {route.page === 'revision' && (
+          <RevisionEngineView
+            workspace={workspace}
+            subjects={subjects}
+            chapters={chapters}
+            topics={topics}
+            revisionItems={revisionItems}
+            revisionLogs={revisionLogs}
+            revisionSettings={effectiveRevisionSettings}
+            rulesBlocked={revisionRulesBlocked}
+            initialTab={route.query.tab}
+            initialSubjectId={route.query.subject}
+            initialChapterId={route.query.chapter}
+            initialRevisionId={route.query.revisionId}
+            onNavigateRoute={navigateRoute}
+            onBack={handleBack}
+            onOpenChapter={handleOpenChapter}
+            onStartFocusTimer={startFocusTimer}
+            onSaveSettings={handleSaveRevisionSettings}
+            onCreateRevisionItem={handleCreateRevisionItem}
+            onLogReview={handleLogRevisionReview}
+            onRescheduleItem={handleRescheduleRevisionItem}
+            onUpdateRevisionItem={handleUpdateRevisionItem}
+            onDeleteRevisionItem={handleDeleteRevisionItem}
           />
         )}
 
@@ -3140,6 +3452,23 @@ function GradlyApp() {
           />
         )}
 
+        {route.page === 'analytics' && workspace && (
+          <ParentTeacherAnalyticsView
+            workspace={workspace}
+            workspaces={workspaces}
+            subjects={subjects}
+            chapters={chapters}
+            studySessions={studySessions}
+            scheduleEvents={scheduleEvents}
+            tasks={tasks}
+            activities={activities}
+            onSwitchWorkspace={handleSwitchWorkspace}
+            onNavigateRoute={navigateRoute}
+            onOpenChapter={handleOpenChapter}
+            onBack={handleBack}
+          />
+        )}
+
         {route.page !== 'home' &&
           route.page !== 'progress' &&
           route.page !== 'notes' &&
@@ -3147,9 +3476,11 @@ function GradlyApp() {
           route.page !== 'ai' &&
           route.page !== 'tasks' &&
           route.page !== 'planner' &&
+          route.page !== 'revision' &&
           route.page !== 'timetable' &&
           route.page !== 'calendar' &&
           route.page !== 'sessions' &&
+          route.page !== 'analytics' &&
           route.page !== 'activity' &&
           route.page !== 'subjects' &&
           route.page !== 'subjectWorkspace' &&
@@ -3263,6 +3594,7 @@ function GradlyApp() {
         tasks={tasks}
         scheduleEvents={scheduleEvents}
         studySessions={studySessions}
+        revisionItems={revisionItems}
         onQuickCreateTask={async (ch, titleText) => {
           await handleCreateTask({
             title: titleText,
@@ -3291,6 +3623,24 @@ function GradlyApp() {
           navigateRoute('sessions', {
             subject: ch.subjectId,
             chapter: ch.id,
+          })
+        }
+        onAddChapterToRevision={(ch) =>
+          handleCreateRevisionItem({
+            subjectId: ch.subjectId,
+            chapterId: ch.id,
+            title: ch.number ? `${ch.number}. ${ch.title}` : ch.title,
+            dueDate: getLocalDateKey(),
+            intervals: effectiveRevisionSettings.defaultIntervals,
+            initialConfidence: ch.confidence || 2,
+            importance: ch.importance || 3,
+          })
+        }
+        onOpenRevisionForChapter={(ch, revisionId) =>
+          navigateRoute('revision', {
+            subject: ch.subjectId,
+            chapter: ch.id,
+            revisionId,
           })
         }
       />
@@ -3355,6 +3705,7 @@ function GradlyApp() {
         topics={topics}
         tasks={tasks}
         scheduleEvents={scheduleEvents}
+        revisionItems={revisionItems}
         onNavigate={handleSelectNavSection}
         onOpenChapter={handleOpenChapter}
         onOpenSubjectInSyllabus={handleOpenSubjectInSyllabus}
@@ -3370,6 +3721,13 @@ function GradlyApp() {
             date: ev.date,
             eventId: ev.id,
             subject: ev.subjectId || undefined,
+          })
+        }
+        onOpenRevisionItem={(rev) =>
+          navigateRoute('revision', {
+            subject: rev.subjectId || undefined,
+            chapter: rev.chapterId || undefined,
+            revisionId: rev.id,
           })
         }
       />

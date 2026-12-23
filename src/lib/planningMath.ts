@@ -365,3 +365,87 @@ export function expandCalendarItemsForRange(params: {
     return (a.startTime || '99:99').localeCompare(b.startTime || '99:99') || a.title.localeCompare(b.title);
   });
 }
+
+export function shiftDateKey(dateKey: string, deltaDays: number): string {
+  return addDaysToDateKey(dateKey, deltaDays);
+}
+
+/**
+ * Signed whole-day difference: positive when dateA > dateB.
+ */
+export function diffDays(dateA: string, dateB: string): number {
+  const a = parseDateKey(dateA);
+  const b = parseDateKey(dateB);
+  const msPerDay = 86_400_000;
+  return Math.round((a.getTime() - b.getTime()) / msPerDay);
+}
+
+export interface KanbanMovePatch {
+  id: string;
+  order: number;
+  status?: StudyTaskRecord['status'];
+  completedAt?: string;
+}
+
+/**
+ * Computes contiguous order updates (and status/completedAt changes when moving
+ * across columns) for Kanban drag-and-drop or "Move to" actions.
+ */
+export function computeKanbanMovePatches(params: {
+  allTasks: StudyTaskRecord[];
+  taskId: string;
+  targetStatus: StudyTaskRecord['status'];
+  targetIndex?: number;
+  nowIso?: string;
+}): KanbanMovePatch[] {
+  const { allTasks, taskId, targetStatus, targetIndex, nowIso = new Date().toISOString() } = params;
+  const moving = allTasks.find((t) => t.id === taskId);
+  if (!moving) return [];
+
+  const active = allTasks.filter((t) => !t.archived);
+  const sortCol = (list: StudyTaskRecord[]) =>
+    list.slice().sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
+
+  const sourceCol = moving.status;
+  const targetColList = sortCol(
+    active.filter((t) => t.status === targetStatus && t.id !== taskId)
+  );
+  const insertAt =
+    targetIndex === undefined
+      ? targetColList.length
+      : Math.max(0, Math.min(targetColList.length, targetIndex));
+
+  targetColList.splice(insertAt, 0, moving);
+
+  const patches: KanbanMovePatch[] = [];
+  targetColList.forEach((item, idx) => {
+    const isMoving = item.id === taskId;
+    const statusChanged = isMoving && sourceCol !== targetStatus;
+    if (item.order !== idx || statusChanged) {
+      patches.push({
+        id: item.id,
+        order: idx,
+        ...(statusChanged
+          ? {
+              status: targetStatus,
+              completedAt: targetStatus === 'completed' ? moving.completedAt || nowIso : '',
+            }
+          : {}),
+      });
+    }
+  });
+
+  if (sourceCol !== targetStatus) {
+    const sourceColList = sortCol(
+      active.filter((t) => t.status === sourceCol && t.id !== taskId)
+    );
+    sourceColList.forEach((item, idx) => {
+      if (item.order !== idx) {
+        patches.push({ id: item.id, order: idx });
+      }
+    });
+  }
+
+  return patches;
+}
+

@@ -46,7 +46,9 @@ import type {
   StudySessionRecord,
   StudyTaskRecord,
 } from '../types/planning';
-import { formatShortDate } from '../lib/planningMath';
+import type { RevisionItemRecord } from '../types/revision';
+import { computeRevisionPriority, formatIntervalsSummary } from '../lib/revisionMath';
+import { formatShortDate, getLocalDateKey } from '../lib/planningMath';
 import {
   calculateChapterProgress,
   deriveAutoStatus,
@@ -138,11 +140,14 @@ interface ChapterDetailDrawerProps {
   tasks?: StudyTaskRecord[];
   scheduleEvents?: ScheduleEventRecord[];
   studySessions?: StudySessionRecord[];
+  revisionItems?: RevisionItemRecord[];
   onQuickCreateTask?: (chapter: Chapter, title: string) => Promise<void>;
   onToggleTaskComplete?: (task: StudyTaskRecord) => Promise<void>;
   onOpenTasksForChapter?: (chapter: Chapter, taskId?: string) => void;
   onOpenCalendarForChapter?: (chapter: Chapter) => void;
   onOpenSessionsForChapter?: (chapter: Chapter) => void;
+  onAddChapterToRevision?: (chapter: Chapter) => Promise<void>;
+  onOpenRevisionForChapter?: (chapter: Chapter, revisionId?: string) => void;
 }
 
 const GROUPS = ['Learning', 'Practice', 'Assessment', 'Revision'] as const;
@@ -177,11 +182,14 @@ export function ChapterDetailDrawer({
   tasks = [],
   scheduleEvents = [],
   studySessions = [],
+  revisionItems = [],
   onQuickCreateTask,
   onToggleTaskComplete,
   onOpenTasksForChapter,
   onOpenCalendarForChapter,
   onOpenSessionsForChapter,
+  onAddChapterToRevision,
+  onOpenRevisionForChapter,
 }: ChapterDetailDrawerProps) {
   const [title, setTitle] = useState('');
   const [number, setNumber] = useState('');
@@ -278,6 +286,14 @@ export function ChapterDetailDrawer({
             .sort((a, b) => (b.endedAtIso || b.sessionDate).localeCompare(a.endedAtIso || a.sessionDate))
         : [],
     [studySessions, chapter]
+  );
+
+  const chapterRevisions = useMemo(
+    () =>
+      chapter
+        ? revisionItems.filter((r) => r.status !== 'archived' && r.chapterId === chapter.id)
+        : [],
+    [revisionItems, chapter]
   );
 
   useEffect(() => {
@@ -1116,6 +1132,69 @@ export function ChapterDetailDrawer({
                       {ev.title} · {formatShortDate(ev.date)}
                     </button>
                   ))}
+                </div>
+              )}
+
+              {(onAddChapterToRevision || onOpenRevisionForChapter) && (
+                <div className="rounded-xl border border-[#DDD4C3] dark:border-[#2F2C27] bg-[#F5F0E6]/60 dark:bg-[#10100E]/60 p-3.5 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-[12px] font-semibold uppercase tracking-wider text-[#665F54] dark:text-[#A9A193] flex items-center gap-1.5">
+                      <RotateCcw className="w-3.5 h-3.5 text-[#FF6A00]" />
+                      Spaced Revision ({chapterRevisions.length})
+                    </p>
+                    <div className="flex items-center gap-2">
+                      {onAddChapterToRevision && chapterRevisions.length === 0 && (
+                        <button
+                          type="button"
+                          onClick={() => onAddChapterToRevision(chapter)}
+                          className="text-[12px] font-semibold px-2.5 py-1 rounded-lg bg-[#FF6A00] text-[#292723]"
+                        >
+                          + Add to Spaced Revision
+                        </button>
+                      )}
+                      {onOpenRevisionForChapter && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            requestClose();
+                            onOpenRevisionForChapter(chapter, chapterRevisions[0]?.id);
+                          }}
+                          className="text-[12px] font-semibold text-[#FF6A00] hover:underline"
+                        >
+                          Open Revision Centre
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  {chapterRevisions.length > 0 && (
+                    <ul className="divide-y divide-[#DDD4C3]/70 dark:divide-[#2F2C27]">
+                      {chapterRevisions.map((rev) => {
+                        const prio = computeRevisionPriority(rev, {
+                          todayKey: getLocalDateKey(),
+                          chapter,
+                        });
+                        return (
+                          <li key={rev.id} className="py-1.5 flex items-center justify-between gap-2 text-[12px]">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                requestClose();
+                                onOpenRevisionForChapter?.(chapter, rev.id);
+                              }}
+                              className="text-left min-w-0 flex-1 hover:text-[#FF6A00]"
+                            >
+                              <span className="font-semibold block truncate">
+                                Due {formatShortDate(rev.dueDate)} · {prio.level} ({prio.score}/100)
+                              </span>
+                              <span className="text-[#665F54] dark:text-[#A9A193] block truncate">
+                                {formatIntervalsSummary(rev.intervals)} · {prio.explanation}
+                              </span>
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
                 </div>
               )}
             </section>

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowRight, BookOpen, Calendar, CheckSquare, FileText, FolderOpen, Search, X } from 'lucide-react';
+import { ArrowRight, BookOpen, Calendar, CheckSquare, FileText, FolderOpen, RotateCcw, Search, X } from 'lucide-react';
 import {
   type Chapter,
   NAV_ITEMS,
@@ -8,6 +8,7 @@ import {
   type Topic,
 } from '../types/kmax';
 import type { ScheduleEventRecord, StudyTaskRecord } from '../types/planning';
+import type { RevisionItemRecord } from '../types/revision';
 import { calculateChapterProgress, getNotesAvailability } from '../lib/calculations';
 
 interface GlobalSearchModalProps {
@@ -18,11 +19,13 @@ interface GlobalSearchModalProps {
   topics: Topic[];
   tasks?: StudyTaskRecord[];
   scheduleEvents?: ScheduleEventRecord[];
+  revisionItems?: RevisionItemRecord[];
   onNavigate: (section: NavSectionId) => void;
   onOpenChapter: (chapter: Chapter) => void;
   onOpenSubjectInSyllabus: (subjectId: string) => void;
   onOpenTask?: (task: StudyTaskRecord) => void;
   onOpenScheduleEvent?: (ev: ScheduleEventRecord) => void;
+  onOpenRevisionItem?: (item: RevisionItemRecord) => void;
 }
 
 export function GlobalSearchModal({
@@ -33,11 +36,13 @@ export function GlobalSearchModal({
   topics,
   tasks = [],
   scheduleEvents = [],
+  revisionItems = [],
   onNavigate,
   onOpenChapter,
   onOpenSubjectInSyllabus,
   onOpenTask,
   onOpenScheduleEvent,
+  onOpenRevisionItem,
 }: GlobalSearchModalProps) {
   const [queryText, setQueryText] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
@@ -116,6 +121,16 @@ export function GlobalSearchModal({
           .slice(0, 6)
       : [];
 
+    const matchedRevisions = q
+      ? revisionItems
+          .filter(
+            (r) =>
+              r.status !== 'archived' &&
+              (r.title.toLowerCase().includes(q) || r.notes.toLowerCase().includes(q))
+          )
+          .slice(0, 6)
+      : [];
+
     return {
       matchedNav,
       matchedSubjects,
@@ -123,8 +138,9 @@ export function GlobalSearchModal({
       matchedTopics,
       matchedTasks,
       matchedEvents,
+      matchedRevisions,
     };
-  }, [q, subjects, chapters, topics, tasks, scheduleEvents, subjectMap]);
+  }, [q, subjects, chapters, topics, tasks, scheduleEvents, revisionItems, subjectMap]);
 
   if (!open) return null;
 
@@ -134,7 +150,8 @@ export function GlobalSearchModal({
     results.matchedChapters.length > 0 ||
     results.matchedTopics.length > 0 ||
     results.matchedTasks.length > 0 ||
-    results.matchedEvents.length > 0;
+    results.matchedEvents.length > 0 ||
+    results.matchedRevisions.length > 0;
 
   return (
     <div
@@ -340,6 +357,37 @@ export function GlobalSearchModal({
                       </span>
                       <span className="block text-[13px] text-[#665F54] dark:text-[#A9A193] truncate">
                         {ev.date} {ev.startTime ? `· ${ev.startTime}` : ''}
+                      </span>
+                    </span>
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+
+          {results.matchedRevisions.length > 0 && (
+            <div>
+              <p className="px-3 py-1 text-[13px] font-medium text-[#665F54] dark:text-[#A9A193]">
+                Spaced Revision
+              </p>
+              {results.matchedRevisions.map((rev) => (
+                <button
+                  key={rev.id}
+                  type="button"
+                  onClick={() => {
+                    onOpenRevisionItem?.(rev);
+                    onClose();
+                  }}
+                  className="w-full flex items-center justify-between gap-3 px-3 py-2 text-left rounded-xl hover:bg-[#EAE2D3] dark:hover:bg-[#24221E] transition-colors"
+                >
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <RotateCcw className="w-4 h-4 text-[#FF6A00] shrink-0" />
+                    <span className="min-w-0">
+                      <span className="block text-[15px] font-medium text-[#292723] dark:text-[#F5F0E6] truncate">
+                        {rev.title}
+                      </span>
+                      <span className="block text-[13px] text-[#665F54] dark:text-[#A9A193] truncate">
+                        Due {rev.dueDate} · Confidence {rev.currentConfidence > 0 ? `${rev.currentConfidence}/5` : 'Unrated'}
                       </span>
                     </span>
                   </span>

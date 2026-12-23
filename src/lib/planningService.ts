@@ -539,6 +539,111 @@ export async function bulkDeleteStudyTasks(
   }
 }
 
+export async function restoreStudyTask(
+  uid: string,
+  workspaceId: string,
+  task: StudyTaskRecord,
+  options?: { onRulesBlocked?: () => void }
+): Promise<{ persistedLocally: boolean }> {
+  const ref = doc(db, 'studyTasks', task.id);
+  try {
+    await setDoc(ref, {
+      ownerId: uid,
+      workspaceId,
+      title: clip(task.title, 160),
+      description: clip(task.description, 2000),
+      category: task.category,
+      status: task.status,
+      priority: task.priority,
+      dueDate: clip(task.dueDate, 20),
+      dueTime: clip(task.dueTime, 10),
+      plannedDate: clip(task.plannedDate, 20),
+      estimatedMinutes: clampNum(task.estimatedMinutes, 0, 1440),
+      actualMinutes: clampNum(task.actualMinutes, 0, 100000),
+      subjectId: sanitizeId(task.subjectId),
+      chapterId: sanitizeId(task.chapterId),
+      topicId: sanitizeId(task.topicId),
+      tags: clipTags(task.tags),
+      subtasks: clipSubtasks(task.subtasks),
+      completedAt: clip(task.completedAt, 40),
+      reviewedAt: clip(task.reviewedAt, 40),
+      carryOverCount: clampNum(task.carryOverCount, 0, 1000),
+      archived: Boolean(task.archived),
+      order: clampNum(task.order, 0, 100000),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return { persistedLocally: false };
+  } catch (error) {
+    if (isPermissionDeniedError(error)) {
+      options?.onRulesBlocked?.();
+      const cache = loadLocalPlanningCache(uid, workspaceId);
+      const exists = cache.tasks.some((t) => t.id === task.id);
+      saveLocalPlanningCache(uid, workspaceId, {
+        ...cache,
+        tasks: exists
+          ? cache.tasks.map((t) => (t.id === task.id ? task : t))
+          : [task, ...cache.tasks],
+      });
+      return { persistedLocally: true };
+    }
+    handleFirestoreError(error, OperationType.CREATE, `studyTasks/${task.id}`);
+  }
+}
+
+export async function batchUpdateTaskPositions(
+  uid: string,
+  workspaceId: string,
+  patches: Array<{
+    id: string;
+    order: number;
+    status?: StudyTaskStatus;
+    completedAt?: string;
+  }>,
+  options?: { onRulesBlocked?: () => void }
+): Promise<{ persistedLocally: boolean }> {
+  if (patches.length === 0) return { persistedLocally: false };
+  const nowIso = new Date().toISOString();
+  try {
+    for (let i = 0; i < patches.length; i += 400) {
+      const batch = writeBatch(db);
+      for (const p of patches.slice(i, i + 400)) {
+        const payload: Record<string, unknown> = {
+          order: clampNum(p.order, 0, 100000),
+          updatedAt: serverTimestamp(),
+        };
+        if (p.status !== undefined) payload.status = p.status;
+        if (p.completedAt !== undefined) payload.completedAt = clip(p.completedAt, 40);
+        batch.update(doc(db, 'studyTasks', p.id), payload);
+      }
+      await batch.commit();
+    }
+    return { persistedLocally: false };
+  } catch (error) {
+    if (isPermissionDeniedError(error)) {
+      options?.onRulesBlocked?.();
+      const patchMap = new Map(patches.map((p) => [p.id, p]));
+      const cache = loadLocalPlanningCache(uid, workspaceId);
+      saveLocalPlanningCache(uid, workspaceId, {
+        ...cache,
+        tasks: cache.tasks.map((t) => {
+          const p = patchMap.get(t.id);
+          if (!p) return t;
+          return {
+            ...t,
+            order: clampNum(p.order, 0, 100000),
+            ...(p.status !== undefined ? { status: p.status } : {}),
+            ...(p.completedAt !== undefined ? { completedAt: p.completedAt } : {}),
+            updatedAt: nowIso,
+          };
+        }),
+      });
+      return { persistedLocally: true };
+    }
+    handleFirestoreError(error, OperationType.UPDATE, 'studyTasks');
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Daily Planner & Explicit End-of-Day Review
 // ---------------------------------------------------------------------------

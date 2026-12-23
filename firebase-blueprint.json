@@ -282,7 +282,7 @@
         "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "workspaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "action": { "type": "string", "minLength": 1, "maxLength": 120 },
-        "entityType": { "type": "string", "enum": ["workspace", "subject", "section", "chapter", "topic", "resource", "folder", "studio_note", "ai_settings", "ai_assistant", "settings", "task", "schedule_event", "study_session", "daily_review"] },
+        "entityType": { "type": "string", "enum": ["workspace", "subject", "section", "chapter", "topic", "resource", "folder", "studio_note", "ai_settings", "ai_assistant", "settings", "task", "schedule_event", "study_session", "daily_review", "revision_item", "revision_log", "revision_settings"] },
         "entityId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]*$" },
         "entityTitle": { "type": "string", "maxLength": 160 },
         "createdAt": { "type": "string", "format": "date-time" }
@@ -679,6 +679,80 @@
         "sessionDate", "subjectId", "chapterId", "taskId", "topicId",
         "notes", "focusRating", "archived", "createdAt", "updatedAt"
       ]
+    },
+    "RevisionSettings": {
+      "title": "RevisionSettings",
+      "description": "Workspace-level editable spaced-revision intervals and confidence adaptation preferences.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "defaultIntervals": { "type": "array", "description": "Editable sequence of spaced-revision day intervals (1-12 items)." },
+        "autoAdjustByConfidence": { "type": "boolean" },
+        "targetConfidence": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "workspaceId", "defaultIntervals", "autoAdjustByConfidence", "targetConfidence", "createdAt", "updatedAt"]
+    },
+    "RevisionItem": {
+      "title": "RevisionItem",
+      "description": "Spaced-revision queue item with editable intervals, confidence tracking, and non-destructive rescheduling.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subjectId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]*$" },
+        "chapterId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]*$" },
+        "topicId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]*$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "intervals": { "type": "array", "description": "Editable day interval schedule for this item." },
+        "currentStepIndex": { "type": "number" },
+        "dueDate": { "type": "string", "maxLength": 20 },
+        "lastReviewedAt": { "type": "string", "maxLength": 40 },
+        "confidenceBefore": { "type": "number" },
+        "confidenceAfter": { "type": "number" },
+        "currentConfidence": { "type": "number" },
+        "importance": { "type": "number" },
+        "reviewCount": { "type": "number" },
+        "rescheduleCount": { "type": "number" },
+        "status": { "type": "string", "enum": ["active", "paused", "mastered", "archived"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId", "workspaceId", "subjectId", "chapterId", "topicId", "title", "notes",
+        "intervals", "currentStepIndex", "dueDate", "lastReviewedAt",
+        "confidenceBefore", "confidenceAfter", "currentConfidence", "importance",
+        "reviewCount", "rescheduleCount", "status", "createdAt", "updatedAt"
+      ]
+    },
+    "RevisionLog": {
+      "title": "RevisionLog",
+      "description": "Immutable spaced-revision history entry recording reviews, confidence before/after, and reschedules.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "revisionItemId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subjectId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]*$" },
+        "chapterId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]*$" },
+        "itemTitle": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "action": { "type": "string", "enum": ["created", "reviewed", "rescheduled", "interval_edited", "paused", "resumed", "mastered", "archived"] },
+        "scheduledForDate": { "type": "string", "maxLength": 20 },
+        "nextDueDate": { "type": "string", "maxLength": 20 },
+        "confidenceBefore": { "type": "number" },
+        "confidenceAfter": { "type": "number" },
+        "intervalDaysUsed": { "type": "number" },
+        "reason": { "type": "string", "maxLength": 600 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId", "workspaceId", "revisionItemId", "subjectId", "chapterId", "itemTitle",
+        "action", "scheduledForDate", "nextDueDate", "confidenceBefore", "confidenceAfter",
+        "intervalDaysUsed", "reason", "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -761,6 +835,18 @@
     "/studySessions/{sessionId}": {
       "schema": { "$ref": "#/entities/StudySession" },
       "description": "Logged focus timer, Pomodoro, and manual study sessions."
+    },
+    "/revisionSettings/{workspaceId}": {
+      "schema": { "$ref": "#/entities/RevisionSettings" },
+      "description": "Workspace-level spaced-revision interval presets and confidence settings."
+    },
+    "/revisionItems/{itemId}": {
+      "schema": { "$ref": "#/entities/RevisionItem" },
+      "description": "Spaced-revision items linked to subjects and chapters."
+    },
+    "/revisionLogs/{logId}": {
+      "schema": { "$ref": "#/entities/RevisionLog" },
+      "description": "Immutable spaced-revision history log entries."
     },
     "/activityEvents/{eventId}": {
       "schema": { "$ref": "#/entities/ActivityEvent" },

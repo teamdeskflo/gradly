@@ -1,11 +1,16 @@
 import { useMemo, useState } from 'react';
 import {
+  AlertCircle,
+  CheckCircle2,
   CheckSquare,
   Download,
   FileDown,
+  Loader2,
   Printer,
+  RotateCcw,
   SlidersHorizontal,
   Square,
+  X,
 } from 'lucide-react';
 import {
   STUDIO_FONT_OPTIONS,
@@ -14,6 +19,7 @@ import {
   type StudioFontFamily,
   type StudioTemplateId,
 } from '../types/notesStudio';
+import type { PdfExportProgress } from '../lib/printPdfExport';
 import {
   paginateBlocksForA4,
   parseMarkdownToBlocks,
@@ -33,6 +39,10 @@ interface StudioA4PreviewProps {
   onExportPdf: () => Promise<void>;
   onExportDocx: () => Promise<void>;
   exportingPdf: boolean;
+  pdfProgress?: PdfExportProgress | null;
+  pdfError?: string | null;
+  onClearPdfError?: () => void;
+  onClearPdfProgress?: () => void;
   exportingDocx: boolean;
 }
 
@@ -65,6 +75,10 @@ export function StudioA4Preview({
   onExportPdf,
   onExportDocx,
   exportingPdf,
+  pdfProgress,
+  pdfError,
+  onClearPdfError,
+  onClearPdfProgress,
   exportingDocx,
 }: StudioA4PreviewProps) {
   const [showControls, setShowControls] = useState(true);
@@ -82,49 +96,8 @@ export function StudioA4Preview({
     [blocks, design.fontSizePt, design.marginMm, design.lineSpacing]
   );
 
-  const handlePrintIframe = () => {
-    const iframe = document.createElement('iframe');
-    iframe.style.position = 'fixed';
-    iframe.style.right = '0';
-    iframe.style.bottom = '0';
-    iframe.style.width = '0';
-    iframe.style.height = '0';
-    iframe.style.border = '0';
-    document.body.appendChild(iframe);
-
-    const previewEl = document.getElementById('gradly-a4-print-root');
-    const doc = iframe.contentWindow?.document;
-    if (!doc || !previewEl) {
-      iframe.remove();
-      return;
-    }
-
-    const katexStyles = Array.from(document.querySelectorAll('style, link[rel="stylesheet"]'))
-      .map((el) => el.outerHTML)
-      .join('\n');
-
-    doc.open();
-    doc.write(`<!doctype html>
-<html>
-<head>
-<meta charset="utf-8" />
-<title>${(title || 'Gradly Study Notes').replace(/</g, '&lt;')}</title>
-${katexStyles}
-<style>
-  @page { size: A4; margin: ${design.marginMm}mm; }
-  body { background: #fff !important; color: #292723 !important; margin: 0; padding: 0; font-family: ${resolveCssFont(design.fontFamily)}; }
-  .print-sheet { break-after: page; page-break-after: always; box-shadow: none !important; border: none !important; width: 100% !important; min-height: auto !important; padding: 0 !important; margin: 0 !important; }
-  .print-sheet:last-child { break-after: auto; page-break-after: auto; }
-</style>
-</head>
-<body>${previewEl.innerHTML}</body>
-</html>`);
-    doc.close();
-    window.setTimeout(() => {
-      iframe.contentWindow?.focus();
-      iframe.contentWindow?.print();
-      window.setTimeout(() => iframe.remove(), 1200);
-    }, 350);
+  const handlePrintA4 = () => {
+    void onExportPdf();
   };
 
   const cssFont = resolveCssFont(design.fontFamily);
@@ -153,8 +126,9 @@ ${katexStyles}
             </button>
             <button
               type="button"
-              onClick={handlePrintIframe}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[13px] font-medium rounded-lg border border-[#DDD4C3] dark:border-[#2F2C27] hover:border-[#FF6A00] whitespace-nowrap"
+              onClick={handlePrintA4}
+              disabled={exportingPdf}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[13px] font-medium rounded-lg border border-[#DDD4C3] dark:border-[#2F2C27] hover:border-[#FF6A00] disabled:opacity-50 whitespace-nowrap"
             >
               <Printer className="w-3.5 h-3.5" />
               Print A4
@@ -170,15 +144,97 @@ ${katexStyles}
             </button>
             <button
               type="button"
-              onClick={onExportPdf}
+              onClick={() => void onExportPdf()}
               disabled={exportingPdf}
               className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-[13px] font-semibold rounded-lg bg-[#FF6A00] hover:bg-[#e55f00] text-[#292723] disabled:opacity-50 whitespace-nowrap"
             >
-              <Download className="w-3.5 h-3.5" />
-              {exportingPdf ? 'Generating PDF…' : 'Export Real PDF'}
+              {exportingPdf ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Download className="w-3.5 h-3.5" />
+              )}
+              {exportingPdf ? 'Preparing PDF…' : 'Save as PDF'}
             </button>
           </div>
         </div>
+
+        {/* PDF Export Progress Bar */}
+        {pdfProgress && pdfProgress.stage !== 'idle' && pdfProgress.stage !== 'error' && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="rounded-xl border border-[#DDD4C3] dark:border-[#2F2C27] bg-[#F5F0E6]/80 dark:bg-[#10100E] px-3.5 py-2.5 space-y-1.5"
+          >
+            <div className="flex items-center justify-between gap-2 text-[12px]">
+              <span className="inline-flex items-center gap-1.5 font-medium text-[#292723] dark:text-[#F5F0E6]">
+                {pdfProgress.stage === 'done' ? (
+                  <CheckCircle2 className="w-3.5 h-3.5 text-[#0F766E] shrink-0" />
+                ) : (
+                  <Loader2 className="w-3.5 h-3.5 text-[#FF6A00] animate-spin shrink-0" />
+                )}
+                {pdfProgress.message}
+              </span>
+              <div className="flex items-center gap-2 shrink-0">
+                <span className="tabular-nums font-semibold text-[#665F54] dark:text-[#A9A193]">
+                  {pdfProgress.percent}%
+                </span>
+                {pdfProgress.stage === 'done' && onClearPdfProgress && (
+                  <button
+                    type="button"
+                    onClick={onClearPdfProgress}
+                    aria-label="Dismiss PDF status"
+                    className="p-0.5 text-[#665F54] hover:text-[#292723] dark:hover:text-[#F5F0E6]"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+            </div>
+            <div className="h-1.5 w-full rounded-full bg-[#DDD4C3] dark:bg-[#2F2C27] overflow-hidden">
+              <div
+                className="h-full rounded-full bg-[#FF6A00] transition-all duration-200"
+                style={{ width: `${Math.min(100, Math.max(0, pdfProgress.percent))}%` }}
+              />
+            </div>
+          </div>
+        )}
+
+        {/* PDF Export Error Banner with Retry */}
+        {pdfError && (
+          <div
+            role="alert"
+            className="rounded-xl border border-[#FF6A00] bg-[#292723] text-[#F5F0E6] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-3"
+          >
+            <div className="flex items-start gap-2 min-w-0">
+              <AlertCircle className="w-4 h-4 text-[#FF6A00] shrink-0 mt-0.5" />
+              <div className="text-[12px] min-w-0">
+                <p className="font-semibold">PDF export could not start</p>
+                <p className="text-[#D6CEC0]">{pdfError}</p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => void onExportPdf()}
+                disabled={exportingPdf}
+                className="inline-flex items-center gap-1 px-3 py-1.5 text-[12px] font-semibold rounded-lg bg-[#FF6A00] hover:bg-[#e55f00] text-[#292723] disabled:opacity-50"
+              >
+                <RotateCcw className="w-3 h-3" />
+                Retry PDF
+              </button>
+              {onClearPdfError && (
+                <button
+                  type="button"
+                  onClick={onClearPdfError}
+                  aria-label="Dismiss error"
+                  className="p-1 text-[#A9A193] hover:text-[#F5F0E6]"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+          </div>
+        )}
 
         {showControls && (
           <div className="pt-3 border-t border-[#DDD4C3]/70 dark:border-[#2F2C27] space-y-4">

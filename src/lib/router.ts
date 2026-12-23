@@ -68,6 +68,7 @@ export interface RouteQuery {
   view?: string;
   eventId?: string;
   sessionId?: string;
+  revisionId?: string;
 }
 
 export interface AppRoute {
@@ -287,6 +288,9 @@ export function parseHashRoute(hash: string): AppRoute {
   const sessionId = params.get('sessionId');
   if (sessionId) query.sessionId = sessionId;
 
+  const revisionId = params.get('revisionId');
+  if (revisionId) query.revisionId = revisionId;
+
   return { page, query };
 }
 
@@ -336,6 +340,7 @@ export function buildHashUrl(page: AppPageId, query: RouteQuery = {}): string {
   if (query.view) params.set('view', query.view);
   if (query.eventId) params.set('eventId', query.eventId);
   if (query.sessionId) params.set('sessionId', query.sessionId);
+  if (query.revisionId) params.set('revisionId', query.revisionId);
 
   const qs = params.toString();
   return `#${path}${qs ? `?${qs}` : ''}`;

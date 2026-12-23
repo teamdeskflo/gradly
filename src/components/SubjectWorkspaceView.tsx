@@ -10,6 +10,7 @@ import {
   PenTool,
   Play,
   Plus,
+  RotateCcw,
   Sparkles,
   Timer,
 } from 'lucide-react';
@@ -27,7 +28,9 @@ import type {
   StudySessionRecord,
   StudyTaskRecord,
 } from '../types/planning';
-import { formatShortDate } from '../lib/planningMath';
+import type { RevisionItemRecord } from '../types/revision';
+import { getRevisionBucket, sortRevisionItemsByPriority } from '../lib/revisionMath';
+import { formatShortDate, getLocalDateKey } from '../lib/planningMath';
 import {
   calculateChapterProgress,
   calculateResourceStats,
@@ -51,6 +54,7 @@ interface SubjectWorkspaceViewProps {
   tasks?: StudyTaskRecord[];
   scheduleEvents?: ScheduleEventRecord[];
   studySessions?: StudySessionRecord[];
+  revisionItems?: RevisionItemRecord[];
   activeTab: SubjectWorkspaceTab;
   onChangeTab: (tab: SubjectWorkspaceTab) => void;
   onNavigateRoute: (page: AppPageId, query?: RouteQuery) => void;
@@ -120,6 +124,7 @@ export function SubjectWorkspaceView({
   tasks = [],
   scheduleEvents = [],
   studySessions = [],
+  revisionItems = [],
   activeTab,
   onChangeTab,
   onNavigateRoute,
@@ -221,6 +226,24 @@ export function SubjectWorkspaceView({
   const subjectSessionMinutes = useMemo(
     () => subjectSessions.reduce((acc, s) => acc + s.durationMinutes, 0),
     [subjectSessions]
+  );
+
+  const todayKey = getLocalDateKey();
+  const subjectRevisions = useMemo(() => {
+    const chapterMap = new Map(chapters.map((c) => [c.id, c]));
+    return sortRevisionItemsByPriority(
+      revisionItems.filter((r) => r.subjectId === subject.id && r.status !== 'archived'),
+      { todayKey, chapterMap }
+    );
+  }, [revisionItems, subject.id, chapters, todayKey]);
+
+  const subjectDueRevisions = useMemo(
+    () =>
+      subjectRevisions.filter(({ item }) => {
+        const b = getRevisionBucket(item, todayKey);
+        return b === 'overdue' || b === 'due_today';
+      }),
+    [subjectRevisions, todayKey]
   );
 
   return (
@@ -991,7 +1014,84 @@ export function SubjectWorkspaceView({
       )}
 
       {activeTab === 'revision' && (
-        <div className="space-y-4">
+        <div className="space-y-5">
+          {/* Subject Spaced-Revision Schedule */}
+          <div className="bg-[#FCF9F4] dark:bg-[#191815] border border-[#DDD4C3] dark:border-[#2F2C27] rounded-2xl p-5 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h2 className="font-display text-[18px] font-semibold flex items-center gap-2">
+                  <RotateCcw className="w-4 h-4 text-[#FF6A00]" />
+                  Spaced Revision Schedule ({subjectRevisions.length})
+                </h2>
+                <p className="text-[13px] text-[#665F54] dark:text-[#A9A193] tabular-nums">
+                  {subjectDueRevisions.length} due today or overdue · Ranked with explained priority
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigateRoute('revision', { subject: subject.id })}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-[13px] font-semibold bg-[#FF6A00] text-[#292723] rounded-xl shrink-0"
+              >
+                Open in Revision Centre
+              </button>
+            </div>
+
+            {subjectRevisions.length === 0 ? (
+              <p className="text-[13px] text-[#665F54] dark:text-[#A9A193]">
+                No spaced-revision items scheduled for {subject.name} yet.
+              </p>
+            ) : (
+              <div className="divide-y divide-[#DDD4C3]/70 dark:divide-[#2F2C27]">
+                {subjectRevisions.map(({ item, priority }) => (
+                  <div
+                    key={item.id}
+                    className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onNavigateRoute('revision', {
+                              subject: subject.id,
+                              revisionId: item.id,
+                            })
+                          }
+                          className="font-semibold text-[15px] hover:text-[#FF6A00] text-left"
+                        >
+                          {item.title}
+                        </button>
+                        <span className="px-2 py-0.5 rounded text-[11px] font-semibold bg-[#EAE2D3] dark:bg-[#24221E] tabular-nums">
+                          {priority.level} · {priority.score}/100
+                        </span>
+                        {priority.overdueDays > 0 && (
+                          <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-rose-600 text-white">
+                            Overdue ({priority.overdueDays}d)
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[12px] text-[#665F54] dark:text-[#A9A193] tabular-nums">
+                        Due {formatShortDate(item.dueDate)} · Conf {item.currentConfidence > 0 ? `${item.currentConfidence}/5` : 'Unrated'} · {priority.explanation}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onNavigateRoute('revision', {
+                          subject: subject.id,
+                          revisionId: item.id,
+                        })
+                      }
+                      className="px-3 py-1.5 text-[12px] font-semibold bg-[#FF6A00] text-[#292723] rounded-lg shrink-0"
+                    >
+                      Revise / Reschedule
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
           <div className="bg-[#FCF9F4] dark:bg-[#191815] border border-[#DDD4C3] dark:border-[#2F2C27] rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <h2 className="font-display text-[18px] font-semibold mb-1">Flagged Review Queue</h2>
@@ -1002,9 +1102,9 @@ export function SubjectWorkspaceView({
             <button
               type="button"
               onClick={() => onNavigateRoute('ai', { subject: subject.id, mode: 'revision_suggestions' })}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-[13px] font-semibold bg-[#FF6A00] text-[#292723] rounded-xl shrink-0"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-[13px] font-semibold border border-[#DDD4C3] dark:border-[#2F2C27] hover:border-[#FF6A00] rounded-xl shrink-0"
             >
-              <Sparkles className="w-4 h-4" />
+              <Sparkles className="w-4 h-4 text-[#FF6A00]" />
               Get AI Revision Suggestions
             </button>
           </div>
@@ -1096,6 +1196,19 @@ export function SubjectWorkspaceView({
               <div className="flex justify-between"><dt>Focus sessions</dt><dd className="font-bold">{subjectSessions.length}</dd></div>
               <div className="flex justify-between"><dt>Session minutes</dt><dd className="font-bold">{formatMinutes(subjectSessionMinutes)}</dd></div>
             </dl>
+          </div>
+          <div className="sm:col-span-2 lg:col-span-4 bg-[#FCF9F4] dark:bg-[#191815] border border-[#DDD4C3] dark:border-[#2F2C27] rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h4 className="text-sm font-bold text-[#292723] dark:text-[#F5F0E6]">Looking for holistic student analytics?</h4>
+              <p className="text-xs text-[#665F54] dark:text-[#A9A193] mt-0.5">Explore the comprehensive Parent &amp; Teacher Analytics Dashboard with test trends, heatmaps, and study velocities.</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => onNavigateRoute('analytics')}
+              className="px-4 py-2 rounded-xl bg-[#FF6A00] text-[#292723] text-xs font-semibold hover:bg-[#e55f00] transition-colors whitespace-nowrap shrink-0 self-start sm:self-auto"
+            >
+              Open Analytics Dashboard
+            </button>
           </div>
         </div>
       )}
