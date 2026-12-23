@@ -282,7 +282,7 @@
         "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "workspaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "action": { "type": "string", "minLength": 1, "maxLength": 120 },
-        "entityType": { "type": "string", "enum": ["workspace", "subject", "section", "chapter", "topic", "resource", "folder", "studio_note", "ai_settings", "settings"] },
+        "entityType": { "type": "string", "enum": ["workspace", "subject", "section", "chapter", "topic", "resource", "folder", "studio_note", "ai_settings", "ai_assistant", "settings"] },
         "entityId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]*$" },
         "entityTitle": { "type": "string", "maxLength": 160 },
         "createdAt": { "type": "string", "format": "date-time" }
@@ -474,6 +474,78 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "AssistantThread": {
+      "title": "AssistantThread",
+      "description": "Saved AI Study Assistant conversation thread scoped to a workspace and optional subject/chapter/note/resource context.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "mode": { "type": "string", "enum": ["chat", "explain", "summarise", "flashcards", "quizzes", "answer_review", "checklists", "study_plans", "revision_suggestions"] },
+        "subjectId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]*$" },
+        "chapterId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]*$" },
+        "studioNoteIds": { "type": "array", "description": "Attached Studio note IDs (max 10)." },
+        "resourceIds": { "type": "array", "description": "Attached Notes Library resource IDs (max 10)." },
+        "uploadedFiles": { "type": "array", "description": "Metadata for uploaded files attached in session (max 5)." },
+        "lastGrounding": { "type": "string", "enum": ["", "source_based", "mixed", "general"] },
+        "messageCount": { "type": "number" },
+        "lastMessagePreview": { "type": "string", "maxLength": 200 },
+        "archived": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "workspaceId",
+        "title",
+        "mode",
+        "subjectId",
+        "chapterId",
+        "studioNoteIds",
+        "resourceIds",
+        "uploadedFiles",
+        "lastGrounding",
+        "messageCount",
+        "lastMessagePreview",
+        "archived",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AssistantMessage": {
+      "title": "AssistantMessage",
+      "description": "Immutable turn inside an AI Study Assistant conversation thread with explicit grounding label and structured payload.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "threadId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "role": { "type": "string", "enum": ["user", "assistant"] },
+        "mode": { "type": "string", "enum": ["chat", "explain", "summarise", "flashcards", "quizzes", "answer_review", "checklists", "study_plans", "revision_suggestions"] },
+        "content": { "type": "string", "maxLength": 120000 },
+        "grounding": { "type": "string", "enum": ["", "source_based", "mixed", "general"] },
+        "sourcesUsed": { "type": "array", "description": "Up to 15 source references used for this message." },
+        "providerUsed": { "type": "string", "enum": ["", "gemini", "openai"] },
+        "modelUsed": { "type": "string", "maxLength": 80 },
+        "structuredJson": { "type": "string", "maxLength": 100000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "workspaceId",
+        "threadId",
+        "role",
+        "mode",
+        "content",
+        "grounding",
+        "sourcesUsed",
+        "providerUsed",
+        "modelUsed",
+        "structuredJson",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -532,6 +604,14 @@
     "/studioGenerationJobs/{jobId}": {
       "schema": { "$ref": "#/entities/StudioGenerationJob" },
       "description": "Persistent Notes Studio AI generation jobs enabling resume across navigation and page refresh."
+    },
+    "/assistantThreads/{threadId}": {
+      "schema": { "$ref": "#/entities/AssistantThread" },
+      "description": "Saved AI Study Assistant threads scoped to owner and workspace."
+    },
+    "/assistantMessages/{messageId}": {
+      "schema": { "$ref": "#/entities/AssistantMessage" },
+      "description": "Immutable AI Study Assistant messages belonging to an owned thread."
     },
     "/activityEvents/{eventId}": {
       "schema": { "$ref": "#/entities/ActivityEvent" },

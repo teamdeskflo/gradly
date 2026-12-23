@@ -376,3 +376,66 @@ export async function exportNotePdfBlob(payload: {
   }
   return res.blob();
 }
+
+export interface AssistantApiRequest {
+  provider: 'auto' | 'gemini' | 'openai';
+  taskMode?: 'standard' | 'lite';
+  geminiModel: string;
+  geminiLiteModel?: string;
+  openaiModel: string;
+  paidCallConsentGranted: boolean;
+  userDailyLimit: number;
+  mode: string;
+  groundingMode: 'auto' | 'source_only';
+  language?: string;
+  prompt: string;
+  questionText?: string;
+  studentAnswer?: string;
+  subjectSummary?: string;
+  chapterSummary?: string;
+  sources: {
+    kind: string;
+    id: string;
+    label: string;
+    text: string;
+    imageDataUrl?: string;
+    mimeType?: string;
+  }[];
+  history: {
+    role: 'user' | 'assistant';
+    content: string;
+  }[];
+}
+
+export interface AssistantApiResponse {
+  content: string;
+  grounding: 'source_based' | 'mixed' | 'general';
+  sourcesUsed: {
+    kind: 'subject' | 'chapter' | 'note' | 'resource' | 'file';
+    id: string;
+    label: string;
+  }[];
+  structured: Record<string, unknown> | null;
+  providerUsed: 'gemini' | 'openai';
+  modelUsed: string;
+  serverRequestsToday: number;
+  serverDailyLimit: number;
+}
+
+export async function askAssistantWithAi(
+  req: AssistantApiRequest,
+  signal?: AbortSignal
+): Promise<AssistantApiResponse> {
+  const headers = await getAuthHeaders({ 'Content-Type': 'application/json' });
+  const res = await fetch('/api/ai/assistant', {
+    method: 'POST',
+    headers,
+    signal,
+    body: JSON.stringify(req),
+  });
+  if (!res.ok) {
+    throw await parseErrorResponse(res, 'AI Assistant request failed.');
+  }
+  return (await res.json()) as AssistantApiResponse;
+}
+

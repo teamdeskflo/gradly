@@ -442,6 +442,7 @@ export interface ActivityEvent {
     | 'folder'
     | 'studio_note'
     | 'ai_settings'
+    | 'ai_assistant'
     | 'settings';
   entityId?: string;
   entityTitle: string;
@@ -472,7 +473,7 @@ export const NAV_ITEMS: NavItemConfig[] = [
   { id: 'mistakes', label: 'Mistake Notebook', group: 'Assessment', stage: 4, built: false },
   { id: 'tests', label: 'Tests & Exams', group: 'Assessment', stage: 4, built: false },
   { id: 'analytics', label: 'Analytics', group: 'Assessment', stage: 4, built: false },
-  { id: 'ai', label: 'AI Assistant', group: 'Intelligence', stage: 5, built: false },
+  { id: 'ai', label: 'AI Assistant', group: 'Intelligence', stage: 5, built: true },
   { id: 'integrations', label: 'Resources & Integrations', group: 'Intelligence', stage: 5, built: false },
   { id: 'settings', label: 'Settings', group: 'System', stage: 1, built: true },
 ];

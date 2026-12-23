@@ -126,9 +126,16 @@ import {
 import {
   extractSourceViaServer,
   extractTopicsStep,
+  fetchAiProviderStatus,
   readContentStep,
   writeNotesStreamStep,
 } from './lib/studioApi';
+import type { AiProviderStatusResponse } from './types/notesStudio';
+import {
+  VALID_ASSISTANT_MODES,
+  type AssistantMode,
+  type AssistantThreadRecord,
+} from './types/assistant';
 import {
   bulkDeleteResources,
   bulkUpdateResources,
@@ -156,6 +163,7 @@ import {
 } from './lib/router';
 import { ActivityView } from './components/ActivityView';
 import { AppShell, type SaveStatus } from './components/AppShell';
+import { AssistantView } from './components/AssistantView';
 import { AuthGate } from './components/AuthGate';
 import { ChapterDetailDrawer } from './components/ChapterDetailDrawer';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -304,6 +312,9 @@ function GradlyApp() {
   const [studioGenerationJobs, setStudioGenerationJobs] = useState<StudioGenerationJob[]>([]);
   const [liveJobStreams, setLiveJobStreams] = useState<Record<string, string>>({});
   const [aiSettings, setAiSettings] = useState<UserAiSettings | null>(null);
+  const [aiStatus, setAiStatus] = useState<AiProviderStatusResponse | null>(null);
+  const [assistantThreads, setAssistantThreads] = useState<AssistantThreadRecord[]>([]);
+  const [assistantRulesMissing, setAssistantRulesMissing] = useState(false);
   const [activities, setActivities] = useState<ActivityEvent[]>([]);
 
   const jobAbortCtrlsRef = useRef<Map<string, AbortController>>(new Map());
@@ -579,6 +590,9 @@ function GradlyApp() {
         jobAbortCtrlsRef.current.clear();
         activeRunIdsRef.current.clear();
         setAiSettings(null);
+        setAiStatus(null);
+        setAssistantThreads([]);
+        setAssistantRulesMissing(false);
         setActivities([]);
         setOpenChapterId(null);
         setOpenResourceId(null);
@@ -808,6 +822,38 @@ function GradlyApp() {
       (err) => reportListenerError(err, 'studioGenerationJobs')
     );
 
+    const unsubAssistantThreads = onSnapshot(
+      query(
+        collection(db, 'assistantThreads'),
+        where('ownerId', '==', uid),
+        where('workspaceId', '==', wsId),
+        limit(100)
+      ),
+      (snap) => {
+        const items = snap.docs
+          .map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<AssistantThreadRecord, 'id'>),
+          }))
+          .sort((a, b) => {
+            const ta = a.updatedAt?.toMillis ? a.updatedAt.toMillis() : Date.now();
+            const tb = b.updatedAt?.toMillis ? b.updatedAt.toMillis() : Date.now();
+            return tb - ta;
+          });
+        setAssistantThreads(items);
+        setAssistantRulesMissing(false);
+      },
+      (err) => {
+        const code = extractFirebaseErrorCode(err);
+        if (code === 'permission-denied') {
+          setAssistantThreads([]);
+          setAssistantRulesMissing(true);
+          return;
+        }
+        reportListenerError(err, 'assistantThreads');
+      }
+    );
+
     const unsubActivity = onSnapshot(
       query(
         collection(db, 'activityEvents'),
@@ -831,6 +877,12 @@ function GradlyApp() {
       (err) => reportListenerError(err, 'activityEvents')
     );
 
+    fetchAiProviderStatus()
+      .then((status) => setAiStatus(status))
+      .catch(() => {
+        // Keep null if offline or unavailable
+      });
+
     return () => {
       unsubSubjects();
       unsubSections();
@@ -842,6 +894,7 @@ function GradlyApp() {
       unsubStudioNotes();
       unsubStudioVersions();
       unsubGenerationJobs();
+      unsubAssistantThreads();
       unsubActivity();
     };
   }, [authReady, uid, wsId, reportListenerError]);
@@ -2034,6 +2087,7 @@ function GradlyApp() {
             chapters={chapters}
             resources={resources}
             studioNotes={studioNotes}
+            assistantThreads={assistantThreads}
             activities={activities}
             onOpenPanel={setActivePanel}
             onNavigateRoute={navigateRoute}
@@ -2262,6 +2316,7 @@ function GradlyApp() {
               folders={resourceFolders}
               resources={resources}
               studioNotes={studioNotes}
+              assistantThreads={assistantThreads}
               activeTab={
                 (['overview', 'syllabus', 'notes', 'resources', 'practice', 'revision', 'tests', 'analytics'].includes(
                   route.query.tab ?? ''
@@ -2427,10 +2482,77 @@ function GradlyApp() {
           />
         )}
 
+        {route.page === 'ai' && (
+          <AssistantView
+            uid={user.uid}
+            workspaceId={workspace.id}
+            subjects={subjects}
+            chapters={chapters}
+            topics={topics}
+            studioNotes={studioNotes}
+            resources={resources}
+            threads={assistantThreads}
+            aiSettings={aiSettings}
+            aiStatus={aiStatus}
+            persistenceBlocked={assistantRulesMissing}
+            initialSubjectId={route.query.subject ?? ''}
+            initialChapterId={route.query.chapter ?? ''}
+            initialNoteId={route.query.noteId ?? ''}
+            initialResourceId={route.query.resourceId ?? ''}
+            initialThreadId={route.query.threadId ?? ''}
+            initialMode={
+              route.query.mode && VALID_ASSISTANT_MODES.has(route.query.mode as AssistantMode)
+                ? (route.query.mode as AssistantMode)
+                : 'chat'
+            }
+            onOpenSubject={(subjectId, tab) =>
+              navigateRoute('subjectWorkspace', { subject: subjectId, tab })
+            }
+            onOpenChapter={handleOpenChapter}
+            onOpenStudioNote={(noteId) => navigateRoute('notesStudio', { noteId })}
+            onOpenResource={(resourceId) => {
+              const found = resources.find((r) => r.id === resourceId);
+              if (found) handleOpenResource(found);
+            }}
+            onOpenSettings={() => navigateRoute('settings')}
+            onSaveToStudio={async (params) => {
+              await runMutation(async () => {
+                const newId = await createStudioNote(user.uid, workspace.id, {
+                  subjectId: params.subjectId,
+                  chapterId: params.chapterId,
+                  title: params.title,
+                  content: params.content,
+                  notesType: 'custom',
+                  status: 'draft',
+                  sourcesSummary: params.sourcesSummary,
+                  aiProvider: params.providerUsed,
+                  aiModel: params.modelUsed,
+                  hasAddedExplanations: params.hasAddedExplanations,
+                });
+                navigateRoute('notesStudio', { noteId: newId });
+              }, 'Saved to Notes Studio');
+            }}
+            onAddChecklistToTopics={async (chapterId, items) => {
+              const ch = chapters.find((c) => c.id === chapterId);
+              if (!ch) return;
+              const existingCount = topics.filter((t) => t.chapterId === chapterId).length;
+              await runMutation(async () => {
+                for (let i = 0; i < items.length; i += 1) {
+                  await createTopic(user.uid, ch, items[i].slice(0, 140), existingCount + i);
+                }
+              }, `Added ${items.length} topics to ${ch.title}`);
+            }}
+            onToast={(message, tone) =>
+              showToast(tone === 'error' ? 'error' : 'success', message)
+            }
+          />
+        )}
+
         {route.page !== 'home' &&
           route.page !== 'progress' &&
           route.page !== 'notes' &&
           route.page !== 'notesStudio' &&
+          route.page !== 'ai' &&
           route.page !== 'activity' &&
           route.page !== 'subjects' &&
           route.page !== 'subjectWorkspace' &&
@@ -2530,6 +2652,15 @@ function GradlyApp() {
             subject: ch.subjectId,
             chapter: ch.id,
             noteId,
+          })
+        }
+        assistantThreads={assistantThreads}
+        onOpenAssistantForChapter={(ch, opts) =>
+          navigateRoute('ai', {
+            subject: ch.subjectId,
+            chapter: ch.id,
+            mode: opts?.mode,
+            threadId: opts?.threadId,
           })
         }
       />

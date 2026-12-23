@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { ArrowRight, ArrowUpRight, BookOpen, PenTool, Play, Plus } from 'lucide-react';
+import { ArrowRight, ArrowUpRight, BookOpen, PenTool, Play, Plus, Sparkles } from 'lucide-react';
 import {
   type ActivityEvent,
   type Chapter,
@@ -8,6 +8,7 @@ import {
   type Workspace,
 } from '../types/kmax';
 import type { StudioNoteRecord } from '../types/notesStudio';
+import { getGroundingLabel, type AssistantThreadRecord } from '../types/assistant';
 import {
   calculateChapterProgress,
   calculateResourceStats,
@@ -25,6 +26,7 @@ interface HomeDashboardProps {
   chapters: Chapter[];
   resources?: ResourceRecord[];
   studioNotes?: StudioNoteRecord[];
+  assistantThreads?: AssistantThreadRecord[];
   activities: ActivityEvent[];
   onOpenPanel: (panel: MetricPanelId) => void;
   onNavigateRoute: (page: AppPageId, query?: RouteQuery) => void;
@@ -40,6 +42,7 @@ export function HomeDashboard({
   chapters,
   resources = [],
   studioNotes = [],
+  assistantThreads = [],
   activities,
   onOpenPanel,
   onNavigateRoute,
@@ -889,10 +892,93 @@ export function HomeDashboard({
         )}
       </section>
 
+      {/* Live AI Study Assistant Card */}
+      <section
+        aria-label="AI Study Assistant"
+        className="bg-[#FCF9F4] dark:bg-[#191815] border border-[#DDD4C3] dark:border-[#2F2C27] rounded-2xl p-6 space-y-4"
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <h2 className="font-display text-[20px] font-semibold leading-[1.3] tracking-[-0.015em] text-[#292723] dark:text-[#F5F0E6] flex items-center gap-2">
+              <Sparkles className="w-5 h-5 text-[#FF6A00]" />
+              AI Study Assistant
+            </h2>
+            {(() => {
+              const activeThreads = assistantThreads.filter((t) => !t.archived);
+              const sourceBacked = activeThreads.filter(
+                (t) => t.lastGrounding === 'source_based' || t.lastGrounding === 'mixed'
+              ).length;
+              const generalCount = activeThreads.filter((t) => t.lastGrounding === 'general').length;
+              return (
+                <p className="text-[13px] text-[#665F54] dark:text-[#A9A193] mt-0.5 tabular-nums">
+                  {activeThreads.length} saved chat{activeThreads.length === 1 ? '' : 's'} ·{' '}
+                  {sourceBacked} source-grounded · {generalCount} general
+                </p>
+              );
+            })()}
+          </div>
+          <button
+            type="button"
+            onClick={() => onNavigateRoute('ai')}
+            className="inline-flex items-center gap-1 text-[13px] font-semibold text-[#FF6A00] hover:underline whitespace-nowrap shrink-0"
+          >
+            Open AI Assistant <ArrowRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          {[
+            { mode: 'explain', label: 'Explain Concept' },
+            { mode: 'summarise', label: 'Summarise Notes' },
+            { mode: 'flashcards', label: 'Flashcards' },
+            { mode: 'quizzes', label: 'Quiz Me' },
+            { mode: 'study_plans', label: 'Study Plan' },
+            { mode: 'revision_suggestions', label: 'Revision Suggestions' },
+          ].map((item) => (
+            <button
+              key={item.mode}
+              type="button"
+              onClick={() => onNavigateRoute('ai', { mode: item.mode })}
+              className="rounded-lg border border-[#DDD4C3] dark:border-[#2F2C27] bg-[#F5F0E6] dark:bg-[#10100E] px-3 py-1.5 text-[12px] font-semibold text-[#292723] dark:text-[#F5F0E6] hover:border-[#FF6A00] transition-colors"
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+
+        {assistantThreads.filter((t) => !t.archived).length > 0 && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            {assistantThreads
+              .filter((t) => !t.archived)
+              .slice(0, 3)
+              .map((th) => {
+                const subj = th.subjectId ? subjectMap.get(th.subjectId) : undefined;
+                const gLabel = th.lastGrounding ? getGroundingLabel(th.lastGrounding).label : 'Chat';
+                return (
+                  <button
+                    key={th.id}
+                    type="button"
+                    onClick={() => onNavigateRoute('ai', { threadId: th.id })}
+                    className="text-left rounded-xl px-4 py-3 bg-[#F5F0E6] dark:bg-[#10100E] border border-[#DDD4C3] dark:border-[#2F2C27] hover:border-[#FF6A00] transition-colors"
+                  >
+                    <div className="flex items-center justify-between gap-2 text-[12px] text-[#665F54] dark:text-[#A9A193] tabular-nums">
+                      <span className="truncate">{subj?.name ?? 'All subjects'}</span>
+                      <span className="font-semibold text-[#FF6A00] shrink-0">{gLabel}</span>
+                    </div>
+                    <p className="font-display text-[15px] font-bold text-[#292723] dark:text-[#F5F0E6] truncate mt-1">
+                      {th.title}
+                    </p>
+                  </button>
+                );
+              })}
+          </div>
+        )}
+      </section>
+
       <section className="bg-[#FCF9F4] dark:bg-[#191815] border border-[#DDD4C3] dark:border-[#2F2C27] rounded-2xl px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <p className="text-[13px] text-[#665F54] dark:text-[#A9A193] leading-relaxed">
           <span className="font-semibold text-[#292723] dark:text-[#F5F0E6]">Gradly Active Modules:</span>{' '}
-          Workspaces, Subjects &amp; Subject Workspaces (8 tabs), Syllabus &amp; Chapters with 14-item checklists and CSV import, Notes Studio (A4 templates, rich editor, Assamese &amp; math PDF/DOCX export, Gemini &amp; OpenAI), and Notes Library &amp; Resources. Planner, spaced-repetition revision, tests, and analytics arrive in upcoming parts.
+          Workspaces, Subjects &amp; Subject Workspaces (8 tabs), Syllabus &amp; Chapters with 14-item checklists and CSV import, Notes Studio (A4 templates, rich editor, Assamese &amp; math PDF/DOCX export, Gemini &amp; OpenAI), AI Study Assistant (9 study modes with source grounding &amp; saved chats), and Notes Library &amp; Resources.
         </p>
         <button
           type="button"

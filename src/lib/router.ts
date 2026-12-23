@@ -61,6 +61,8 @@ export interface RouteQuery {
   folder?: string;
   noteId?: string;
   mode?: string;
+  threadId?: string;
+  resourceId?: string;
 }
 
 export interface AppRoute {
@@ -259,6 +261,12 @@ export function parseHashRoute(hash: string): AppRoute {
   const mode = params.get('mode');
   if (mode) query.mode = mode;
 
+  const threadId = params.get('threadId');
+  if (threadId) query.threadId = threadId;
+
+  const resourceId = params.get('resourceId');
+  if (resourceId) query.resourceId = resourceId;
+
   return { page, query };
 }
 
@@ -301,6 +309,8 @@ export function buildHashUrl(page: AppPageId, query: RouteQuery = {}): string {
   if (query.q && query.q.trim()) params.set('q', query.q.trim());
   if (query.noteId) params.set('noteId', query.noteId);
   if (query.mode) params.set('mode', query.mode);
+  if (query.threadId) params.set('threadId', query.threadId);
+  if (query.resourceId) params.set('resourceId', query.resourceId);
 
   const qs = params.toString();
   return `#${path}${qs ? `?${qs}` : ''}`;

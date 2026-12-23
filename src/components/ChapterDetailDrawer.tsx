@@ -12,6 +12,7 @@ import {
   Play,
   Plus,
   RotateCcw,
+  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
@@ -32,6 +33,11 @@ import {
   type Topic,
 } from '../types/kmax';
 import type { StudioNoteRecord } from '../types/notesStudio';
+import {
+  getGroundingLabel,
+  type AssistantMode,
+  type AssistantThreadRecord,
+} from '../types/assistant';
 import {
   calculateChapterProgress,
   deriveAutoStatus,
@@ -113,6 +119,11 @@ interface ChapterDetailDrawerProps {
   onOpenNotesLibraryForChapter?: (chapter: Chapter) => void;
   studioNotes?: StudioNoteRecord[];
   onOpenStudioForChapter?: (chapter: Chapter, noteId?: string) => void;
+  assistantThreads?: AssistantThreadRecord[];
+  onOpenAssistantForChapter?: (
+    chapter: Chapter,
+    options?: { mode?: AssistantMode; threadId?: string }
+  ) => void;
   onUpdateSubject?: (subjectId: string, updates: Partial<Subject>) => Promise<void>;
 }
 
@@ -142,6 +153,8 @@ export function ChapterDetailDrawer({
   onOpenNotesLibraryForChapter,
   studioNotes = [],
   onOpenStudioForChapter,
+  assistantThreads = [],
+  onOpenAssistantForChapter,
   onUpdateSubject,
 }: ChapterDetailDrawerProps) {
   const [title, setTitle] = useState('');
@@ -204,6 +217,14 @@ export function ChapterDetailDrawer({
   const chapterStudioNotes = useMemo(
     () => (chapter ? studioNotes.filter((n) => !n.archived && n.chapterId === chapter.id) : []),
     [studioNotes, chapter]
+  );
+
+  const chapterAssistantThreads = useMemo(
+    () =>
+      chapter
+        ? assistantThreads.filter((t) => !t.archived && t.chapterId === chapter.id)
+        : [],
+    [assistantThreads, chapter]
   );
 
   useEffect(() => {
@@ -717,6 +738,73 @@ export function ChapterDetailDrawer({
                   )}
                 </div>
               </div>
+
+              {onOpenAssistantForChapter && (
+                <div className="space-y-2 rounded-xl border border-[#DDD4C3] dark:border-[#2F2C27] bg-[#F5F0E6]/60 dark:bg-[#10100E]/60 p-3.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-[12px] font-semibold uppercase tracking-wider text-[#665F54] dark:text-[#A9A193] flex items-center gap-1.5">
+                      <Sparkles className="w-3.5 h-3.5 text-[#FF6A00]" />
+                      AI Study Assistant
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        requestClose();
+                        onOpenAssistantForChapter(chapter, { mode: 'chat' });
+                      }}
+                      className="text-[12px] font-semibold text-[#FF6A00] hover:underline"
+                    >
+                      Open Chat
+                    </button>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {(
+                      [
+                        ['explain', 'Explain'],
+                        ['summarise', 'Summarise'],
+                        ['flashcards', 'Flashcards'],
+                        ['quizzes', 'Quiz'],
+                        ['answer_review', 'Review Answer'],
+                      ] as const
+                    ).map(([m, label]) => (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => {
+                          requestClose();
+                          onOpenAssistantForChapter(chapter, { mode: m });
+                        }}
+                        className="rounded-lg border border-[#DDD4C3] dark:border-[#2F2C27] bg-[#FCF9F4] dark:bg-[#191815] px-2.5 py-1 text-[12px] font-medium hover:border-[#FF6A00]"
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                  {chapterAssistantThreads.length > 0 && (
+                    <ul className="divide-y divide-[#DDD4C3]/70 dark:divide-[#2F2C27] border-t border-[#DDD4C3]/70 dark:border-[#2F2C27] pt-1">
+                      {chapterAssistantThreads.slice(0, 4).map((th) => (
+                        <li key={th.id}>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              requestClose();
+                              onOpenAssistantForChapter(chapter, { threadId: th.id });
+                            }}
+                            className="w-full py-1.5 flex items-center justify-between gap-2 text-left hover:text-[#FF6A00]"
+                          >
+                            <span className="text-[13px] font-medium truncate">{th.title}</span>
+                            <span className="text-[11px] text-[#665F54] dark:text-[#A9A193] shrink-0">
+                              {th.lastGrounding
+                                ? getGroundingLabel(th.lastGrounding).label
+                                : 'Saved'}
+                            </span>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              )}
 
               {chapterStudioNotes.length > 0 && (
                 <div className="space-y-1.5">

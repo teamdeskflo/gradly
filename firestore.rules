@@ -128,6 +128,23 @@ service cloud.firestore {
         && getAfter(/databases/$(database)/documents/studioNotes/$(noteId)).data.ownerId == request.auth.uid;
     }
 
+    function isOwnedAssistantThread(threadId) {
+      return isValidId(threadId)
+        && existsAfter(/databases/$(database)/documents/assistantThreads/$(threadId))
+        && getAfter(/databases/$(database)/documents/assistantThreads/$(threadId)).data.ownerId == request.auth.uid;
+    }
+
+    function isValidAssistantMode(m) {
+      return m in [
+        'chat', 'explain', 'summarise', 'flashcards', 'quizzes',
+        'answer_review', 'checklists', 'study_plans', 'revision_suggestions'
+      ];
+    }
+
+    function isValidAssistantGrounding(g) {
+      return g == '' || g == 'source_based' || g == 'mixed' || g == 'general';
+    }
+
     function isValidChecklistMap(m) {
       return m is map
         && m.size() <= 14
@@ -499,6 +516,59 @@ service cloud.firestore {
         && data.updatedAt == request.time;
     }
 
+    function isValidAssistantThread(data) {
+      return data.keys().hasAll([
+          'ownerId', 'workspaceId', 'title', 'mode', 'subjectId', 'chapterId',
+          'studioNoteIds', 'resourceIds', 'uploadedFiles', 'lastGrounding',
+          'messageCount', 'lastMessagePreview', 'archived', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'workspaceId', 'title', 'mode', 'subjectId', 'chapterId',
+          'studioNoteIds', 'resourceIds', 'uploadedFiles', 'lastGrounding',
+          'messageCount', 'lastMessagePreview', 'archived', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId == request.auth.uid
+        && isOwnedWorkspace(data.workspaceId)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && isValidAssistantMode(data.mode)
+        && isOptionalId(data.subjectId)
+        && isOptionalId(data.chapterId)
+        && data.studioNoteIds is list && data.studioNoteIds.size() <= 10
+        && data.resourceIds is list && data.resourceIds.size() <= 10
+        && data.uploadedFiles is list && data.uploadedFiles.size() <= 5
+        && isValidAssistantGrounding(data.lastGrounding)
+        && data.messageCount is number && data.messageCount >= 0 && data.messageCount <= 1000
+        && data.lastMessagePreview is string && data.lastMessagePreview.size() <= 200
+        && data.archived is bool
+        && data.createdAt == request.time
+        && data.updatedAt == request.time;
+    }
+
+    function isValidAssistantMessage(data) {
+      return data.keys().hasAll([
+          'ownerId', 'workspaceId', 'threadId', 'role', 'mode', 'content',
+          'grounding', 'sourcesUsed', 'providerUsed', 'modelUsed',
+          'structuredJson', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'workspaceId', 'threadId', 'role', 'mode', 'content',
+          'grounding', 'sourcesUsed', 'providerUsed', 'modelUsed',
+          'structuredJson', 'createdAt'
+        ])
+        && data.ownerId == request.auth.uid
+        && isOwnedWorkspace(data.workspaceId)
+        && isOwnedAssistantThread(data.threadId)
+        && (data.role == 'user' || data.role == 'assistant')
+        && isValidAssistantMode(data.mode)
+        && data.content is string && data.content.size() <= 120000
+        && isValidAssistantGrounding(data.grounding)
+        && data.sourcesUsed is list && data.sourcesUsed.size() <= 15
+        && data.providerUsed in ['', 'gemini', 'openai']
+        && data.modelUsed is string && data.modelUsed.size() <= 80
+        && data.structuredJson is string && data.structuredJson.size() <= 100000
+        && data.createdAt == request.time;
+    }
+
     function isValidActivityEvent(data) {
       return data.keys().hasAll(['ownerId', 'workspaceId', 'action', 'entityType', 'entityTitle', 'createdAt'])
         && data.keys().hasOnly(['ownerId', 'workspaceId', 'action', 'entityType', 'entityId', 'entityTitle', 'createdAt'])
@@ -507,7 +577,7 @@ service cloud.firestore {
         && data.action is string && data.action.size() >= 1 && data.action.size() <= 120
         && data.entityType in [
           'workspace', 'subject', 'section', 'chapter', 'topic',
-          'resource', 'folder', 'studio_note', 'ai_settings', 'settings'
+          'resource', 'folder', 'studio_note', 'ai_settings', 'ai_assistant', 'settings'
         ]
         && (!('entityId' in data) || isOptionalId(data.entityId))
         && data.entityTitle is string && data.entityTitle.size() <= 160
@@ -764,6 +834,35 @@ service cloud.firestore {
         && (!('steps' in incoming().diff(existing()).affectedKeys()) || isValidGenStepsMap(incoming().steps))
         && (!('status' in incoming().diff(existing()).affectedKeys()) || incoming().status in ['running', 'completed', 'failed', 'cancelled']);
       allow delete: if isVerified() && isValidId(jobId) && existing().ownerId == request.auth.uid;
+    }
+
+    match /assistantThreads/{threadId} {
+      allow get: if isValidId(threadId) && isSignedIn() && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isVerified() && isValidId(threadId) && isValidAssistantThread(incoming());
+      allow update: if isVerified()
+        && isValidId(threadId)
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().workspaceId == existing().workspaceId
+        && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'mode', 'subjectId', 'chapterId', 'studioNoteIds',
+          'resourceIds', 'uploadedFiles', 'lastGrounding',
+          'messageCount', 'lastMessagePreview', 'archived', 'updatedAt'
+        ])
+        && (!('mode' in incoming().diff(existing()).affectedKeys()) || isValidAssistantMode(incoming().mode))
+        && (!('lastGrounding' in incoming().diff(existing()).affectedKeys()) || isValidAssistantGrounding(incoming().lastGrounding));
+      allow delete: if isVerified() && isValidId(threadId) && existing().ownerId == request.auth.uid;
+    }
+
+    match /assistantMessages/{messageId} {
+      allow get: if isValidId(messageId) && isSignedIn() && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isVerified() && isValidId(messageId) && isValidAssistantMessage(incoming());
+      allow update: if false;
+      allow delete: if isVerified() && isValidId(messageId) && existing().ownerId == request.auth.uid;
     }
 
     match /activityEvents/{eventId} {

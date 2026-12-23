@@ -2685,6 +2685,459 @@ export function createGradlyServer() {
     }
   });
 
+  const ASSISTANT_MODE_SYSTEM_RULES: Record<string, string> = {
+    chat: 'Answer the student question clearly, concisely, and accurately in clean Markdown. Use bullets, bold key terms, and LaTeX ($...$ / $$...$$) where helpful.',
+    explain:
+      'Give a clear step-by-step explanation suited to a student: core intuition first, formal definition/formula next, one worked example, and common mistakes to avoid.',
+    summarise:
+      'Produce a crisp structured revision summary with: Key Takeaways, Core Definitions/Formulas, and Quick Review Bullets. Keep every point high-signal.',
+    flashcards:
+      'Generate 6 to 10 high-yield active-recall flashcards in structured.flashcards (each item: { "front": string, "back": string, "sourceLabel": string }). Also provide a short 2-line intro in content.',
+    quizzes:
+      'Generate 5 multiple-choice questions in structured.quiz (each item: { "question": string, "options": [4 strings], "correctIndex": 0-3, "explanation": string }). Also provide a brief intro in content.',
+    answer_review:
+      'Review the student written answer against the question and selected sources. Populate structured.answerReview: { "scoreLabel": string (e.g. "4 / 5" or "Strong — 78%"), "strengths": string[], "gaps": string[], "improvedAnswer": string }. Give a concise summary in content.',
+    checklists:
+      'Generate an ordered, actionable study checklist of 6 to 12 items in structured.checklist (each item: { "text": string, "priority": "high" | "medium" | "low" }). Also give a short summary in content.',
+    study_plans:
+      'Build a realistic day-by-day study plan using the provided chapter statuses, estimated minutes, priorities, and target dates. Populate structured.studyPlan (each item: { "day": string, "focus": string, "durationMinutes": number, "tasks": string[], "chapterId"?: string }). Copy exact [id:...] values into chapterId when referencing a chapter.',
+    revision_suggestions:
+      'Prioritise what to revise first using mastery %, confidence, needs-review status, and difficulty from the workspace snapshot. Populate structured.revisionSuggestions (each item: { "chapterTitle": string, "chapterId"?: string, "priority": "high" | "medium" | "low", "reason": string, "nextAction": string }). Copy exact [id:...] values into chapterId when referencing a chapter.',
+  };
+
+  function extractJsonObject(raw: string): Record<string, unknown> | null {
+    const trimmed = (raw || '').trim();
+    if (!trimmed) return null;
+    const candidates: string[] = [trimmed];
+    const fenceMatch = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
+    if (fenceMatch && fenceMatch[1]) {
+      candidates.unshift(fenceMatch[1].trim());
+    }
+    const firstBrace = trimmed.indexOf('{');
+    const lastBrace = trimmed.lastIndexOf('}');
+    if (firstBrace >= 0 && lastBrace > firstBrace) {
+      candidates.push(trimmed.slice(firstBrace, lastBrace + 1));
+    }
+    for (const c of candidates) {
+      try {
+        const parsed = JSON.parse(c);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          return parsed as Record<string, unknown>;
+        }
+      } catch {
+        // try next candidate
+      }
+    }
+    return null;
+  }
+
+  function sanitizeAssistantStructured(raw: unknown, mode: string): Record<string, unknown> | null {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const obj = raw as Record<string, unknown>;
+    const out: Record<string, unknown> = {};
+
+    if (mode === 'flashcards' && Array.isArray(obj.flashcards)) {
+      const cards = obj.flashcards
+        .map((c) => {
+          const item = (c ?? {}) as Record<string, unknown>;
+          const front = String(item.front ?? '').trim().slice(0, 600);
+          const back = String(item.back ?? '').trim().slice(0, 1200);
+          const sourceLabel = String(item.sourceLabel ?? '').trim().slice(0, 120);
+          if (!front || !back) return null;
+          return sourceLabel ? { front, back, sourceLabel } : { front, back };
+        })
+        .filter(Boolean)
+        .slice(0, 20);
+      if (cards.length > 0) out.flashcards = cards;
+    }
+
+    if (mode === 'quizzes' && Array.isArray(obj.quiz)) {
+      const quiz = obj.quiz
+        .map((q) => {
+          const item = (q ?? {}) as Record<string, unknown>;
+          const question = String(item.question ?? '').trim().slice(0, 600);
+          const options = Array.isArray(item.options)
+            ? item.options.map((o) => String(o ?? '').trim().slice(0, 260)).filter(Boolean).slice(0, 5)
+            : [];
+          const rawIdx = Number(item.correctIndex);
+          const correctIndex =
+            Number.isFinite(rawIdx) && rawIdx >= 0 && rawIdx < options.length
+              ? Math.floor(rawIdx)
+              : 0;
+          const explanation = String(item.explanation ?? '').trim().slice(0, 700);
+          if (!question || options.length < 2) return null;
+          return { question, options, correctIndex, explanation };
+        })
+        .filter(Boolean)
+        .slice(0, 15);
+      if (quiz.length > 0) out.quiz = quiz;
+    }
+
+    if (mode === 'checklists' && Array.isArray(obj.checklist)) {
+      const checklist = obj.checklist
+        .map((c) => {
+          const item = (c ?? {}) as Record<string, unknown>;
+          const text = String(item.text ?? '').trim().slice(0, 240);
+          if (!text) return null;
+          const pr = String(item.priority ?? 'medium').toLowerCase();
+          const priority = pr === 'high' || pr === 'low' ? pr : 'medium';
+          return { text, done: false, priority };
+        })
+        .filter(Boolean)
+        .slice(0, 25);
+      if (checklist.length > 0) out.checklist = checklist;
+    }
+
+    if (mode === 'study_plans' && Array.isArray(obj.studyPlan)) {
+      const studyPlan = obj.studyPlan
+        .map((d) => {
+          const item = (d ?? {}) as Record<string, unknown>;
+          const day = String(item.day ?? '').trim().slice(0, 60);
+          const focus = String(item.focus ?? '').trim().slice(0, 180);
+          const durationMinutes = Math.min(720, Math.max(10, Number(item.durationMinutes) || 45));
+          const tasks = Array.isArray(item.tasks)
+            ? item.tasks.map((t) => String(t ?? '').trim().slice(0, 220)).filter(Boolean).slice(0, 8)
+            : [];
+          const chapterId = String(item.chapterId ?? '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
+          if (!day && !focus) return null;
+          return {
+            day: day || 'Session',
+            focus: focus || 'Study Block',
+            durationMinutes,
+            tasks,
+            ...(chapterId ? { chapterId } : {}),
+          };
+        })
+        .filter(Boolean)
+        .slice(0, 21);
+      if (studyPlan.length > 0) out.studyPlan = studyPlan;
+    }
+
+    if (mode === 'revision_suggestions' && Array.isArray(obj.revisionSuggestions)) {
+      const revisionSuggestions = obj.revisionSuggestions
+        .map((r) => {
+          const item = (r ?? {}) as Record<string, unknown>;
+          const chapterTitle = String(item.chapterTitle ?? '').trim().slice(0, 160);
+          const reason = String(item.reason ?? '').trim().slice(0, 400);
+          const nextAction = String(item.nextAction ?? '').trim().slice(0, 260);
+          const pr = String(item.priority ?? 'medium').toLowerCase();
+          const priority = pr === 'high' || pr === 'low' ? pr : 'medium';
+          const chapterId = String(item.chapterId ?? '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
+          if (!chapterTitle) return null;
+          return {
+            chapterTitle,
+            priority,
+            reason,
+            nextAction,
+            ...(chapterId ? { chapterId } : {}),
+          };
+        })
+        .filter(Boolean)
+        .slice(0, 15);
+      if (revisionSuggestions.length > 0) out.revisionSuggestions = revisionSuggestions;
+    }
+
+    if (mode === 'answer_review' && obj.answerReview && typeof obj.answerReview === 'object') {
+      const ar = obj.answerReview as Record<string, unknown>;
+      const scoreLabel = String(ar.scoreLabel ?? '').trim().slice(0, 80);
+      const strengths = Array.isArray(ar.strengths)
+        ? ar.strengths.map((s) => String(s ?? '').trim().slice(0, 300)).filter(Boolean).slice(0, 8)
+        : [];
+      const gaps = Array.isArray(ar.gaps)
+        ? ar.gaps.map((s) => String(s ?? '').trim().slice(0, 300)).filter(Boolean).slice(0, 8)
+        : [];
+      const improvedAnswer = String(ar.improvedAnswer ?? '').trim().slice(0, 4000);
+      if (scoreLabel || strengths.length || gaps.length || improvedAnswer) {
+        out.answerReview = {
+          scoreLabel: scoreLabel || 'Reviewed',
+          strengths,
+          gaps,
+          improvedAnswer,
+        };
+      }
+    }
+
+    return Object.keys(out).length > 0 ? out : null;
+  }
+
+  app.post('/api/ai/assistant', requireVerifiedUser, async (req: AuthedRequest, res: Response) => {
+    const uid = req.user?.uid ?? '';
+    const body = (req.body ?? {}) as {
+      provider?: 'auto' | 'gemini' | 'openai';
+      taskMode?: 'standard' | 'lite';
+      geminiModel?: string;
+      geminiLiteModel?: string;
+      openaiModel?: string;
+      paidCallConsentGranted?: boolean;
+      userDailyLimit?: number;
+      mode?: string;
+      groundingMode?: 'auto' | 'source_only';
+      language?: string;
+      prompt?: string;
+      questionText?: string;
+      studentAnswer?: string;
+      subjectSummary?: string;
+      chapterSummary?: string;
+      sources?: {
+        kind?: string;
+        id?: string;
+        label?: string;
+        text?: string;
+        imageDataUrl?: string;
+        mimeType?: string;
+      }[];
+      history?: { role?: 'user' | 'assistant'; content?: string }[];
+    };
+
+    const mode = ASSISTANT_MODE_SYSTEM_RULES[body.mode ?? ''] ? (body.mode as string) : 'chat';
+    const groundingMode: 'auto' | 'source_only' =
+      body.groundingMode === 'source_only' ? 'source_only' : 'auto';
+    const userPrompt = (body.prompt ?? '').trim().slice(0, 6000);
+    const questionText = (body.questionText ?? '').trim().slice(0, 3000);
+    const studentAnswer = (body.studentAnswer ?? '').trim().slice(0, 6000);
+    const subjectSummary = (body.subjectSummary ?? '').trim().slice(0, 8000);
+    const chapterSummary = (body.chapterSummary ?? '').trim().slice(0, 6000);
+
+    if (mode === 'answer_review' && !studentAnswer && !userPrompt) {
+      res.status(400).json({ error: 'Paste your answer before requesting an answer review.' });
+      return;
+    }
+    if (mode !== 'answer_review' && !userPrompt) {
+      res.status(400).json({ error: 'Enter a question or instruction for the AI Assistant.' });
+      return;
+    }
+
+    const rawSources = Array.isArray(body.sources) ? body.sources : [];
+    const usableSources = rawSources
+      .filter((s) => ((s.text || '').trim().length > 0 || (s.imageDataUrl && s.imageDataUrl.includes(';base64,'))))
+      .slice(0, 12);
+    const hasWorkspaceSnapshot = Boolean(
+      (mode === 'study_plans' || mode === 'revision_suggestions') &&
+        (chapterSummary.length > 0 || subjectSummary.length > 0)
+    );
+    const hasReadableSource = usableSources.length > 0 || hasWorkspaceSnapshot;
+
+    if (groundingMode === 'source_only' && !hasReadableSource) {
+      res.status(400).json({
+        error:
+          'Strict source-only mode requires at least one readable source (personal notes, Studio note, resource text, or uploaded file). Attach a source or switch to Auto (source + general).',
+      });
+      return;
+    }
+
+    const resolved = resolveAiConfigForRequest(uid, body);
+    if (!resolved.ok) {
+      if (resolved.payload.retryAfterSeconds) {
+        res.set('Retry-After', String(resolved.payload.retryAfterSeconds));
+      }
+      res.status(resolved.status).json(resolved.payload);
+      return;
+    }
+
+    const language = (body.language || 'English').trim().slice(0, 40);
+    const systemInstruction = [
+      'You are Gradly AI Study Assistant — an accurate, encouraging academic tutor.',
+      `Output Language: ${language}.`,
+      `Mode Task (${mode}): ${ASSISTANT_MODE_SYSTEM_RULES[mode]}`,
+      'Honesty & Grounding Rule:',
+      hasReadableSource
+        ? groundingMode === 'source_only'
+          ? '- STRICT SOURCE-ONLY MODE: Answer ONLY using the provided sources and workspace snapshot below. If a detail is not in the sources, explicitly say "(Not covered in your selected sources)." Set grounding to "source_based".'
+          : '- Prioritise the provided sources and workspace snapshot. If your answer relies solely on them, set grounding to "source_based". If you combine them with broader academic explanation or examples, set grounding to "mixed" and briefly distinguish what comes from general explanation. If the sources do not cover the question at all, answer generally and set grounding to "general".'
+        : '- No readable source text or files were attached. Answer using general academic knowledge and MUST set grounding to "general". Never claim your answer came from student notes or files.',
+      'Output Format:',
+      'Return ONLY a single valid JSON object (no surrounding markdown prose) with this exact shape:',
+      '{',
+      '  "content": "Markdown string for the main reply",',
+      '  "grounding": "source_based" | "mixed" | "general",',
+      '  "structured": {} // include only the key required for this mode (flashcards, quiz, checklist, studyPlan, revisionSuggestions, or answerReview), or null for chat/explain/summarise',
+      '}',
+    ].join('\n');
+
+    const historyTurns = Array.isArray(body.history)
+      ? body.history
+          .filter((h) => (h.role === 'user' || h.role === 'assistant') && (h.content || '').trim())
+          .slice(-10)
+          .map((h) => `${h.role === 'user' ? 'Student' : 'Assistant'}: ${(h.content || '').trim().slice(0, 1200)}`)
+      : [];
+
+    const sourceManifest = usableSources
+      .map((s, idx) => {
+        const label = (s.label || `Source ${idx + 1}`).trim().slice(0, 120);
+        const kind = (s.kind || 'file').trim().slice(0, 20);
+        const text = (s.text || '').trim().slice(0, 14000);
+        return `--- SOURCE ${idx + 1}: "${label}" (${kind}) ---\n${text || '[Attached image source]'}`;
+      })
+      .join('\n\n');
+
+    const promptSections = [
+      subjectSummary ? `WORKSPACE / SUBJECT CONTEXT:\n${subjectSummary}` : '',
+      chapterSummary ? `SELECTED CHAPTER CONTEXT:\n${chapterSummary}` : '',
+      sourceManifest ? `ATTACHED READABLE SOURCES:\n${sourceManifest}` : 'ATTACHED READABLE SOURCES: (none)',
+      historyTurns.length > 0 ? `RECENT CONVERSATION:\n${historyTurns.join('\n')}` : '',
+      mode === 'answer_review' && questionText ? `EXAM / PRACTICE QUESTION:\n${questionText}` : '',
+      mode === 'answer_review' && studentAnswer ? `STUDENT WRITTEN ANSWER:\n${studentAnswer}` : '',
+      userPrompt ? `STUDENT REQUEST:\n${userPrompt}` : '',
+    ].filter(Boolean);
+
+    const fullPrompt = promptSections.join('\n\n');
+
+    try {
+      let rawText = '';
+
+      if (resolved.chosenProvider === 'gemini') {
+        const ai = getGeminiClient();
+        if (!ai) {
+          res.status(400).json({ error: 'GEMINI_API_KEY is not configured on the server.' });
+          return;
+        }
+        const imageSources = usableSources.filter(
+          (s) => s.imageDataUrl && s.imageDataUrl.includes(';base64,')
+        );
+        let inputPayload: unknown = fullPrompt;
+        if (imageSources.length > 0) {
+          const contentBlocks: Array<{ type: string; text?: string; mime_type?: string; data?: string }> = [];
+          for (const img of imageSources.slice(0, 4)) {
+            const m = img.imageDataUrl!.match(/^data:(image\/[a-zA-Z0-9+.-]+);base64,(.+)$/);
+            if (m) {
+              contentBlocks.push({ type: 'image', mime_type: m[1], data: m[2] });
+            }
+          }
+          contentBlocks.push({ type: 'text', text: fullPrompt });
+          inputPayload = contentBlocks;
+        }
+
+        const runGeminiCall = async () => {
+          const interaction = await ai.interactions.create({
+            model: resolved.chosenModel,
+            input: inputPayload as any,
+            system_instruction: systemInstruction,
+            store: false,
+            ...(resolved.chosenModel === 'gemini-helium'
+              ? { generation_config: { thinking_level: 'minimal' } }
+              : {}),
+          });
+          return (interaction.output_text || '').trim();
+        };
+
+        try {
+          rawText = await runGeminiCall();
+        } catch (firstErr) {
+          if (isRateLimitError(firstErr)) {
+            await new Promise((r) => setTimeout(r, 1200));
+            rawText = await runGeminiCall();
+          } else {
+            throw firstErr;
+          }
+        }
+      } else {
+        const openai = getOpenAiClient();
+        if (!openai) {
+          res.status(400).json({ error: 'OPENAI_API_KEY is not configured on the server.' });
+          return;
+        }
+        const imageSources = usableSources.filter((s) => s.imageDataUrl);
+        const userContent: Array<
+          { type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } }
+        > = [{ type: 'text', text: fullPrompt }];
+        for (const img of imageSources.slice(0, 4)) {
+          if (img.imageDataUrl) {
+            userContent.push({ type: 'image_url', image_url: { url: img.imageDataUrl } });
+          }
+        }
+
+        const completion = await openai.chat.completions.create({
+          model: resolved.chosenModel,
+          messages: [
+            { role: 'system', content: systemInstruction },
+            { role: 'user', content: userContent },
+          ],
+        });
+        rawText = completion.choices[0]?.message?.content?.trim() || '';
+      }
+
+      if (!rawText) {
+        res.status(502).json({
+          error: `${resolved.chosenProvider.toUpperCase()} returned an empty response. Please try again.`,
+        });
+        return;
+      }
+
+      const parsed = extractJsonObject(rawText);
+      const content =
+        parsed && typeof parsed.content === 'string' && parsed.content.trim()
+          ? parsed.content.trim()
+          : rawText;
+      const structured = parsed ? sanitizeAssistantStructured(parsed.structured, mode) : null;
+
+      // Enforce honest server-side grounding — never claim source_based without readable sources
+      let grounding: 'source_based' | 'mixed' | 'general' = 'general';
+      if (!hasReadableSource) {
+        grounding = 'general';
+      } else if (groundingMode === 'source_only') {
+        grounding = 'source_based';
+      } else {
+        const claimed = typeof parsed?.grounding === 'string' ? parsed.grounding : '';
+        if (claimed === 'source_based' || claimed === 'mixed' || claimed === 'general') {
+          grounding = claimed;
+        } else {
+          grounding = 'mixed';
+        }
+      }
+
+      const sourcesUsed: Array<{
+        kind: 'subject' | 'chapter' | 'note' | 'resource' | 'file';
+        id: string;
+        label: string;
+      }> = [];
+      if (grounding !== 'general') {
+        for (const s of usableSources) {
+          const validKind = ['subject', 'chapter', 'note', 'resource', 'file'].includes(s.kind ?? '')
+            ? (s.kind as 'subject' | 'chapter' | 'note' | 'resource' | 'file')
+            : 'file';
+          sourcesUsed.push({
+            kind: validKind,
+            id: (s.id || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128),
+            label: (s.label || 'Source').trim().slice(0, 120),
+          });
+        }
+        if (sourcesUsed.length === 0 && hasWorkspaceSnapshot) {
+          sourcesUsed.push({
+            kind: chapterSummary ? 'chapter' : 'subject',
+            id: '',
+            label: chapterSummary ? 'Selected Chapter Progress' : 'Subject Progress Snapshot',
+          });
+        }
+      }
+
+      const updatedCount = incrementRequestsToday(uid);
+
+      res.json({
+        content,
+        grounding,
+        sourcesUsed: sourcesUsed.slice(0, 15),
+        structured,
+        providerUsed: resolved.chosenProvider,
+        modelUsed: resolved.chosenModel,
+        serverRequestsToday: updatedCount,
+        serverDailyLimit: SERVER_DAILY_LIMIT,
+      });
+    } catch (err) {
+      if (isRateLimitError(err)) {
+        const retryAfter = extractRetryAfterSeconds(err);
+        res.status(429).set('Retry-After', String(retryAfter)).json({
+          code: 'RATE_LIMITED',
+          retryAfterSeconds: retryAfter,
+          error: formatAiError(resolved.chosenProvider, err),
+        });
+        return;
+      }
+      res.status(502).json({
+        error: formatAiError(resolved.chosenProvider, err),
+      });
+    }
+  });
+
   app.post('/api/export/pdf', requireVerifiedUser, async (req: AuthedRequest, res: Response) => {
     try {
       const payload = (req.body ?? {}) as PdfExportPayload;
