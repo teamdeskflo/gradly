@@ -2713,30 +2713,30 @@ function GradlyApp() {
       startFocusTimer({
         mode: 'stopwatch',
         presetLabel: 'Stopwatch',
-        focusMinutes: 25,
-        breakMinutes: 5,
+        focusMinutes: timerDefaults.focusMinutes,
+        breakMinutes: timerDefaults.breakMinutes,
         subjectId: ch.subjectId,
         chapterId: ch.id,
         title: ch.title,
       });
     },
-    [startFocusTimer]
+    [startFocusTimer, timerDefaults.focusMinutes, timerDefaults.breakMinutes]
   );
 
   const handleStartTaskSession = useCallback(
     (tk: StudyTaskRecord) => {
       startFocusTimer({
         mode: 'pomodoro',
-        presetLabel: 'Classic 25 / 5',
-        focusMinutes: 25,
-        breakMinutes: 5,
+        presetLabel: `${timerDefaults.focusMinutes} / ${timerDefaults.breakMinutes}`,
+        focusMinutes: timerDefaults.focusMinutes,
+        breakMinutes: timerDefaults.breakMinutes,
         subjectId: tk.subjectId,
         chapterId: tk.chapterId,
         taskId: tk.id,
         title: tk.title,
       });
     },
-    [startFocusTimer]
+    [startFocusTimer, timerDefaults.focusMinutes, timerDefaults.breakMinutes]
   );
 
   const handleToggleTimerPause = useCallback(() => {
@@ -3809,6 +3809,7 @@ function GradlyApp() {
             mistakes={mistakeLogs}
             testRecords={testRecords}
             homeLayout={homeLayout}
+            timerDefaults={timerDefaults}
             onUpdateHomeLayout={handleUpdateHomeLayout}
             activities={activities}
             onOpenPanel={setActivePanel}
@@ -4281,7 +4282,10 @@ function GradlyApp() {
             }}
             onNavigate={handleSelectNavSection}
             onOpenSubject={(sid) => navigateRoute('subjectWorkspace', { subject: sid })}
-            onOpenChapter={handleOpenChapter}
+            onOpenChapter={(cid) => {
+              const ch = chapters.find((c) => c.id === cid);
+              if (ch) handleOpenChapter(ch);
+            }}
             onBack={handleBack}
             onNotify={notifyForSharePanel}
           />
@@ -4450,9 +4454,9 @@ function GradlyApp() {
             onStartFocusForEvent={(params) =>
               startFocusTimer({
                 mode: 'pomodoro',
-                presetLabel: 'Classic 25 / 5',
-                focusMinutes: 25,
-                breakMinutes: 5,
+                presetLabel: `${timerDefaults.focusMinutes} / ${timerDefaults.breakMinutes}`,
+                focusMinutes: timerDefaults.focusMinutes,
+                breakMinutes: timerDefaults.breakMinutes,
                 subjectId: params.subjectId,
                 chapterId: params.chapterId,
                 taskId: params.taskId,
@@ -4473,6 +4477,7 @@ function GradlyApp() {
             tasks={tasks}
             sessions={studySessions}
             activeTimer={activeTimer}
+            defaultTimerDefaults={timerDefaults}
             rulesBlocked={planningRulesBlocked}
             initialSubjectId={route.query.subject}
             initialChapterId={route.query.chapter}

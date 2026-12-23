@@ -27,6 +27,7 @@ import {
   type Chapter,
   type ResourceRecord,
   type Subject,
+  type TimerDefaults,
   type Workspace,
 } from '../types/kmax';
 import type { StudioNoteRecord } from '../types/notesStudio';
@@ -90,6 +91,7 @@ interface HomeDashboardProps {
   mistakes?: MistakeRecord[];
   testRecords?: TestRecord[];
   homeLayout?: HomeLayoutPrefs | null;
+  timerDefaults?: TimerDefaults;
   onUpdateHomeLayout?: (layout: HomeLayoutPrefs) => Promise<void>;
   activities: ActivityEvent[];
   onOpenPanel: (panel: MetricPanelId) => void;
@@ -126,6 +128,7 @@ export function HomeDashboard({
   mistakes = [],
   testRecords = [],
   homeLayout,
+  timerDefaults = { focusMinutes: 25, breakMinutes: 5, autoStartBreak: true },
   onUpdateHomeLayout,
   activities,
   onOpenPanel,
@@ -1310,16 +1313,16 @@ export function HomeDashboard({
                         onClick={() =>
                           onStartFocusTimer({
                             mode: 'pomodoro',
-                            presetLabel: '25/5',
-                            focusMinutes: 25,
-                            breakMinutes: 5,
+                            presetLabel: `${timerDefaults.focusMinutes}/${timerDefaults.breakMinutes}`,
+                            focusMinutes: timerDefaults.focusMinutes,
+                            breakMinutes: timerDefaults.breakMinutes,
                             subjectId: tk.subjectId,
                             chapterId: tk.chapterId,
                             taskId: tk.id,
                             title: tk.title,
                           })
                         }
-                        aria-label={`Start 25m Pomodoro for ${tk.title}`}
+                        aria-label={`Start ${timerDefaults.focusMinutes}m Pomodoro for ${tk.title}`}
                         className="p-1.5 rounded-lg text-[#FF6A00] hover:bg-[#FF6A00]/15 shrink-0"
                       >
                         <Play className="w-3.5 h-3.5" />
@@ -1425,15 +1428,15 @@ export function HomeDashboard({
                   onClick={() =>
                     onStartFocusTimer({
                       mode: 'pomodoro',
-                      presetLabel: '25/5',
-                      focusMinutes: 25,
-                      breakMinutes: 5,
-                      title: '25m Focus Sprint',
+                      presetLabel: `${timerDefaults.focusMinutes}/${timerDefaults.breakMinutes}`,
+                      focusMinutes: timerDefaults.focusMinutes,
+                      breakMinutes: timerDefaults.breakMinutes,
+                      title: `${timerDefaults.focusMinutes}m Focus Sprint`,
                     })
                   }
                   className="px-3 py-1.5 text-[12px] font-semibold bg-[#FF6A00] text-[#292723] rounded-lg"
                 >
-                  Start 25/5 Pomodoro
+                  Start {timerDefaults.focusMinutes}/{timerDefaults.breakMinutes} Pomodoro
                 </button>
                 <button
                   type="button"

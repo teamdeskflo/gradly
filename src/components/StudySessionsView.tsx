@@ -18,7 +18,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import type { Chapter, Subject, Workspace } from '../types/kmax';
+import type { Chapter, Subject, TimerDefaults, Workspace } from '../types/kmax';
 import {
   POMODORO_PRESETS,
   type PersistedFocusTimer,
@@ -46,6 +46,7 @@ interface StudySessionsViewProps {
   tasks: StudyTaskRecord[];
   sessions: StudySessionRecord[];
   activeTimer: PersistedFocusTimer | null;
+  defaultTimerDefaults?: TimerDefaults;
   rulesBlocked?: boolean;
   initialSubjectId?: string;
   initialChapterId?: string;
@@ -81,6 +82,7 @@ export function StudySessionsView({
   tasks,
   sessions,
   activeTimer,
+  defaultTimerDefaults,
   rulesBlocked = false,
   initialSubjectId,
   initialChapterId,
@@ -100,11 +102,25 @@ export function StudySessionsView({
   const todayKey = getLocalDateKey();
   const [now, setNow] = useState(Date.now());
 
+  const matchedDefaultPreset = defaultTimerDefaults
+    ? POMODORO_PRESETS.find(
+        (p) =>
+          p.focusMinutes === defaultTimerDefaults.focusMinutes &&
+          p.breakMinutes === defaultTimerDefaults.breakMinutes
+      )
+    : undefined;
+
   // Timer setup form state
   const [timerMode, setTimerMode] = useState<'pomodoro' | 'stopwatch'>('pomodoro');
-  const [selectedPresetId, setSelectedPresetId] = useState<string>('25/5');
-  const [customFocusMin, setCustomFocusMin] = useState('45');
-  const [customBreakMin, setCustomBreakMin] = useState('10');
+  const [selectedPresetId, setSelectedPresetId] = useState<string>(() =>
+    defaultTimerDefaults ? (matchedDefaultPreset ? matchedDefaultPreset.id : 'custom') : '25/5'
+  );
+  const [customFocusMin, setCustomFocusMin] = useState(() =>
+    String(defaultTimerDefaults?.focusMinutes ?? 45)
+  );
+  const [customBreakMin, setCustomBreakMin] = useState(() =>
+    String(defaultTimerDefaults?.breakMinutes ?? 10)
+  );
   const [setupSubjectId, setSetupSubjectId] = useState(initialSubjectId || '');
   const [setupChapterId, setSetupChapterId] = useState(initialChapterId || '');
   const [setupTaskId, setSetupTaskId] = useState(initialTaskId || '');
@@ -163,6 +179,22 @@ export function StudySessionsView({
       setMTaskId(initialTaskId);
     }
   }, [initialTaskId]);
+
+  useEffect(() => {
+    if (!defaultTimerDefaults) return;
+    const match = POMODORO_PRESETS.find(
+      (p) =>
+        p.focusMinutes === defaultTimerDefaults.focusMinutes &&
+        p.breakMinutes === defaultTimerDefaults.breakMinutes
+    );
+    if (match) {
+      setSelectedPresetId(match.id);
+    } else {
+      setSelectedPresetId('custom');
+      setCustomFocusMin(String(defaultTimerDefaults.focusMinutes));
+      setCustomBreakMin(String(defaultTimerDefaults.breakMinutes));
+    }
+  }, [defaultTimerDefaults?.focusMinutes, defaultTimerDefaults?.breakMinutes]);
 
   const activeSubjects = useMemo(
     () => subjects.filter((s) => !s.archived).sort((a, b) => a.order - b.order),

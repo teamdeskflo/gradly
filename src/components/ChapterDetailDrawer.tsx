@@ -1013,14 +1013,20 @@ export function ChapterDetailDrawer({
                   <div className="flex items-center gap-3">
                     <button
                       type="button"
-                      onClick={() => onOpenIntegrationsForChapter(chapter, 'notebooklm')}
+                      onClick={() => {
+                        requestClose();
+                        onOpenIntegrationsForChapter(chapter, 'notebooklm');
+                      }}
                       className="font-semibold text-[#FF6A00] hover:underline"
                     >
                       NotebookLM Bridge
                     </button>
                     <button
                       type="button"
-                      onClick={() => onOpenIntegrationsForChapter(chapter, 'calendar')}
+                      onClick={() => {
+                        requestClose();
+                        onOpenIntegrationsForChapter(chapter, 'calendar');
+                      }}
                       className="font-medium text-[#292723] dark:text-[#F5F0E6] hover:text-[#FF6A00]"
                     >
                       Calendar Sync

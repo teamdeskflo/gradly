@@ -1,4 +1,4 @@
-import { GoogleAuthProvider, reauthenticateWithPopup, signInWithPopup } from 'firebase/auth';
+import { GoogleAuthProvider, linkWithPopup, reauthenticateWithPopup } from 'firebase/auth';
 import { auth, extractFirebaseErrorCode, formatAuthError } from './firebase';
 
 export const WORKSPACE_SCOPES = [
@@ -195,7 +195,7 @@ export async function connectGoogleWorkspace(requestedScopes: readonly string[] 
     const hasGoogleLinked = currentUser.providerData.some((p) => p.providerId === 'google.com');
     const result = hasGoogleLinked
       ? await reauthenticateWithPopup(currentUser, provider)
-      : await signInWithPopup(currentUser, provider);
+      : await linkWithPopup(currentUser, provider);
 
     if (result.user.uid !== currentUser.uid) {
       throw new Error('Selected Google account does not match your signed-in Gradly account. Please choose the same Google account.');
@@ -226,6 +226,8 @@ export async function connectGoogleWorkspace(requestedScopes: readonly string[] 
     let friendly = formatAuthError(err, 'Could not connect Google Workspace.');
     if (code === 'auth/user-mismatch') {
       friendly = 'Please choose the same Google account you are signed into Gradly with.';
+    } else if (code === 'auth/credential-already-in-use') {
+      friendly = 'That Google account is already used by another Gradly login. Sign in with that Google account directly or pick a different Google account.';
     } else if (code === 'auth/unauthorized-domain') {
       friendly = 'This domain is not yet authorized in Firebase Authentication for Google Workspace popups.';
     }

@@ -805,6 +805,15 @@ export async function deleteWorkspaceData(
     );
     total += await deleteQueryDocsInBatches(qRef);
   }
+  try {
+    const subjSnapQ = query(
+      collection(db, 'analyticsSnapshots', workspaceId, 'subjects'),
+      where('ownerId', '==', uid)
+    );
+    total += await deleteQueryDocsInBatches(subjSnapQ);
+  } catch {
+    // Ignore if absent
+  }
   for (const singleCol of ['revisionSettings', 'analyticsSnapshots']) {
     try {
       await deleteDoc(doc(db, singleCol, workspaceId));
@@ -855,7 +864,21 @@ export async function deleteAllUserDataAndAccount(
     }
   }
 
-  onStatus?.('Removing workspaces…');
+  onStatus?.('Removing workspaces & analytics snapshots…');
+  try {
+    const snapParents = await getDocs(
+      query(collection(db, 'analyticsSnapshots'), where('ownerId', '==', uid))
+    );
+    for (const parentDoc of snapParents.docs) {
+      const subQ = query(
+        collection(db, 'analyticsSnapshots', parentDoc.id, 'subjects'),
+        where('ownerId', '==', uid)
+      );
+      deletedDocs += await deleteQueryDocsInBatches(subQ);
+    }
+  } catch {
+    // Continue
+  }
   for (const wsCol of ['revisionSettings', 'analyticsSnapshots', 'workspaces']) {
     const qRef = query(collection(db, wsCol), where('ownerId', '==', uid));
     deletedDocs += await deleteQueryDocsInBatches(qRef);
