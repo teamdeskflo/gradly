@@ -23,12 +23,20 @@ const { PDFParse } = require('pdf-parse') as {
   };
 };
 
-// Resolve target Firebase project ID consistently across local/AI Studio and Vercel Production
+// Resolve target Firebase project ID strictly for Gradly (no Deskflo fallback)
+const BLOCKED_LEGACY_PROJECT_ID = 'gen-lang-client-0251191558';
 let firebaseProjectId =
   process.env.FIREBASE_PROJECT_ID ||
   process.env.GOOGLE_CLOUD_PROJECT ||
   process.env.VITE_FIREBASE_PROJECT_ID ||
   '';
+
+if (firebaseProjectId === BLOCKED_LEGACY_PROJECT_ID) {
+  console.error(
+    `[firebase-admin] Refusing blocked legacy project ID (${BLOCKED_LEGACY_PROJECT_ID}). Configure FIREBASE_PROJECT_ID=trygradly.`
+  );
+  firebaseProjectId = '';
+}
 
 const candidateConfigPaths = [
   path.resolve(__dirname, 'firebase-applet-config.json'),
@@ -39,11 +47,17 @@ for (const cfgPath of candidateConfigPaths) {
   if (fs.existsSync(cfgPath)) {
     try {
       const raw = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as { projectId?: string };
-      if (raw.projectId) firebaseProjectId = raw.projectId;
+      if (raw.projectId && raw.projectId !== BLOCKED_LEGACY_PROJECT_ID) {
+        firebaseProjectId = raw.projectId;
+      }
     } catch (err) {
       console.warn('Could not read firebase-applet-config.json:', err);
     }
   }
+}
+
+if (!firebaseProjectId) {
+  firebaseProjectId = 'trygradly';
 }
 
 let serviceAccountCredential: ReturnType<typeof cert> | undefined;
@@ -57,17 +71,20 @@ if (rawServiceAccount) {
     if (typeof parsed.private_key === 'string') {
       parsed.private_key = parsed.private_key.replace(/\\n/g, '\n');
     }
-    if (parsed.project_id) {
-      if (firebaseProjectId && parsed.project_id !== firebaseProjectId) {
-        console.warn(
-          `[firebase-admin] Project mismatch: FIREBASE_PROJECT_ID=${firebaseProjectId} vs serviceAccount.project_id=${parsed.project_id}. Using serviceAccount project_id.`
-        );
-      }
+    if (parsed.project_id === BLOCKED_LEGACY_PROJECT_ID) {
+      throw new Error(
+        `FIREBASE_SERVICE_ACCOUNT_KEY belongs to legacy project ${BLOCKED_LEGACY_PROJECT_ID}. Supply credentials for trygradly instead.`
+      );
+    }
+    if (parsed.project_id && parsed.project_id !== firebaseProjectId) {
+      console.warn(
+        `[firebase-admin] Project mismatch: FIREBASE_PROJECT_ID=${firebaseProjectId} vs serviceAccount.project_id=${parsed.project_id}. Using serviceAccount project_id.`
+      );
       firebaseProjectId = parsed.project_id;
     }
     serviceAccountCredential = cert(parsed);
   } catch (err) {
-    console.error('[firebase-admin] Invalid FIREBASE_SERVICE_ACCOUNT_KEY JSON:', err instanceof Error ? err.message : 'parse error');
+    console.error('[firebase-admin] Invalid FIREBASE_SERVICE_ACCOUNT_KEY:', err instanceof Error ? err.message : 'parse error');
   }
 }
 
@@ -75,10 +92,8 @@ const adminApp = getApps().length
   ? getApp()
   : initializeApp(
       serviceAccountCredential
-        ? { credential: serviceAccountCredential, projectId: firebaseProjectId || undefined }
-        : firebaseProjectId
-          ? { projectId: firebaseProjectId }
-          : undefined
+        ? { credential: serviceAccountCredential, projectId: firebaseProjectId }
+        : { projectId: firebaseProjectId }
     );
 const adminAuth = getAuth(adminApp);
 

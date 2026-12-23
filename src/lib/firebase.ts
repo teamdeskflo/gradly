@@ -2,11 +2,59 @@ import { initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import { getStorage } from 'firebase/storage';
-import firebaseConfig from '../../firebase-applet-config.json';
+import rawAppletConfig from '../../firebase-applet-config.json';
+
+const BLOCKED_LEGACY_PROJECT_ID = 'gen-lang-client-0251191558';
+
+const env = import.meta.env;
+const envHasConfig = Boolean(env.VITE_FIREBASE_API_KEY && env.VITE_FIREBASE_PROJECT_ID);
+const appletConfig = rawAppletConfig as {
+  apiKey?: string;
+  authDomain?: string;
+  projectId?: string;
+  storageBucket?: string;
+  messagingSenderId?: string;
+  appId?: string;
+  firestoreDatabaseId?: string;
+};
+
+const resolvedSource = envHasConfig
+  ? {
+      apiKey: env.VITE_FIREBASE_API_KEY,
+      authDomain: env.VITE_FIREBASE_AUTH_DOMAIN || `${env.VITE_FIREBASE_PROJECT_ID}.firebaseapp.com`,
+      projectId: env.VITE_FIREBASE_PROJECT_ID,
+      storageBucket: env.VITE_FIREBASE_STORAGE_BUCKET || `${env.VITE_FIREBASE_PROJECT_ID}.firebasestorage.app`,
+      messagingSenderId: env.VITE_FIREBASE_MESSAGING_SENDER_ID || '284316249736',
+      appId: env.VITE_FIREBASE_APP_ID || '1:284316249736:web:8beb212a836ac1243b793d',
+      firestoreDatabaseId: env.VITE_FIREBASE_DATABASE_ID || 'ai-studio-ff4d8365-afe4-42cb-ac7d-7f41f01611ab',
+    }
+  : appletConfig;
+
+export const firebaseConfigError: string | null =
+  resolvedSource.projectId === BLOCKED_LEGACY_PROJECT_ID
+    ? 'Gradly is blocked from connecting to the legacy Deskflo Firebase project (gen-lang-client-0251191558). Add your trygradly web app config via VITE_FIREBASE_* environment variables (or update firebase-applet-config.json) and redeploy.'
+    : !resolvedSource.apiKey || !resolvedSource.projectId || !resolvedSource.appId
+      ? 'Gradly Firebase configuration for project "trygradly" is incomplete. Set VITE_FIREBASE_API_KEY, VITE_FIREBASE_PROJECT_ID, and VITE_FIREBASE_APP_ID.'
+      : null;
+
+const firebaseConfig = firebaseConfigError
+  ? {
+      apiKey: 'unconfigured-trygradly-key',
+      authDomain: 'trygradly.firebaseapp.com',
+      projectId: 'trygradly',
+      storageBucket: 'trygradly.firebasestorage.app',
+      messagingSenderId: '284316249736',
+      appId: '1:284316249736:web:8beb212a836ac1243b793d',
+      firestoreDatabaseId: 'ai-studio-ff4d8365-afe4-42cb-ac7d-7f41f01611ab',
+    }
+  : resolvedSource;
 
 const app = initializeApp(firebaseConfig);
 
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+export const db =
+  firebaseConfig.firestoreDatabaseId && firebaseConfig.firestoreDatabaseId !== '(default)'
+    ? getFirestore(app, firebaseConfig.firestoreDatabaseId)
+    : getFirestore(app);
 export const auth = getAuth(app);
 export const storage = getStorage(app);
 export const googleProvider = new GoogleAuthProvider();
@@ -131,6 +179,7 @@ export function handleFirestoreError(
 let connectionTested = false;
 
 export async function testConnection(): Promise<{ ok: boolean; offline?: boolean }> {
+  if (firebaseConfigError) return { ok: false };
   if (connectionTested) return { ok: true };
   connectionTested = true;
   try {

@@ -52,6 +52,7 @@ import {
   extractFirebaseErrorCode,
   formatAuthError,
   getUserFriendlyErrorMessage,
+  firebaseConfigError,
   googleProvider,
   OperationType,
   testConnection,
@@ -188,6 +189,30 @@ function applyThemeClass(pref: ThemePreference) {
 declare global {
   interface Window {
     __gradlyAppReady?: () => void;
+    __gradlyCancelLoader?: () => void;
+    __gradlyStartLoader?: () => void;
+  }
+}
+
+const SESSION_HINT_KEY = 'gradly-has-session';
+
+function readSessionHint(): boolean {
+  try {
+    return localStorage.getItem(SESSION_HINT_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function writeSessionHint(active: boolean) {
+  try {
+    if (active) {
+      localStorage.setItem(SESSION_HINT_KEY, '1');
+    } else {
+      localStorage.removeItem(SESSION_HINT_KEY);
+    }
+  } catch {
+    // ignore storage errors
   }
 }
 
@@ -523,10 +548,17 @@ function GradlyApp() {
 
   // Auth listener (strictly gates Firestore reads/writes behind verified email)
   useEffect(() => {
+    if (firebaseConfigError) {
+      window.__gradlyCancelLoader?.();
+      setAuthReady(true);
+      return;
+    }
     const unsub = onAuthStateChanged(auth, async (nextUser) => {
       setUser(nextUser);
       setAuthReady(true);
       if (!nextUser || !nextUser.emailVerified) {
+        writeSessionHint(false);
+        window.__gradlyCancelLoader?.();
         setActiveWorkspaceId('');
         setWorkspaces([]);
         setWorkspace(null);
@@ -555,6 +587,7 @@ function GradlyApp() {
         return;
       }
 
+      writeSessionHint(true);
       await bootstrapVerifiedUser(nextUser);
     });
     return unsub;
@@ -1568,6 +1601,7 @@ function GradlyApp() {
   const handleSignOut = async () => {
     setAuthError(null);
     setPendingGoogleCred(null);
+    writeSessionHint(false);
     historyStackRef.current = [];
     applyRoute({ page: 'home', query: {} }, false);
     await signOut(auth);
@@ -1738,16 +1772,54 @@ function GradlyApp() {
     [sessionChapter, subjectMap]
   );
 
-  // Signal the pre-bundle HTML launch loader as soon as auth & initial workspace state settle.
-  const appIsReady = authReady && (!isVerifiedUser || (!bootstrapping && workspaceLoaded));
+  // Signal the pre-bundle HTML launch loader only when a verified session finishes loading.
+  const hasSessionHint = readSessionHint();
+  const appIsReady =
+    Boolean(firebaseConfigError) ||
+    (authReady && (!isVerifiedUser || (!bootstrapping && workspaceLoaded)));
   useEffect(() => {
-    if (appIsReady) {
-      window.__gradlyAppReady?.();
+    if (firebaseConfigError) {
+      window.__gradlyCancelLoader?.();
+      return;
     }
-  }, [appIsReady]);
+    if (appIsReady && isVerifiedUser) {
+      window.__gradlyAppReady?.();
+    } else if (authReady && !isVerifiedUser) {
+      window.__gradlyCancelLoader?.();
+    }
+  }, [appIsReady, authReady, isVerifiedUser]);
 
-  // Loading state
-  if (!appIsReady) {
+  if (firebaseConfigError) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[#F5F0E6] dark:bg-[#10100E] px-6 py-10 text-[#292723] dark:text-[#F5F0E6]">
+        <div className="w-full max-w-lg rounded-2xl border border-[#DDD4C3] dark:border-[#2F2C27] bg-[#FCF9F4] dark:bg-[#191815] p-8 shadow-xl space-y-4">
+          <GradlyLogo heightClass="h-9" />
+          <h1 className="font-display text-[22px] font-semibold">
+            Finish connecting Gradly to <span className="font-mono">trygradly</span>
+          </h1>
+          <p className="text-[14px] leading-relaxed text-[#665F54] dark:text-[#A9A193]">
+            {firebaseConfigError}
+          </p>
+          <div className="rounded-xl bg-[#F5F0E6] dark:bg-[#10100E] border border-[#DDD4C3] dark:border-[#2F2C27] p-4 text-[13px] font-mono space-y-1 text-[#292723] dark:text-[#F5F0E6]">
+            <div>VITE_FIREBASE_API_KEY</div>
+            <div>VITE_FIREBASE_AUTH_DOMAIN=trygradly.firebaseapp.com</div>
+            <div>VITE_FIREBASE_PROJECT_ID=trygradly</div>
+            <div>VITE_FIREBASE_STORAGE_BUCKET=trygradly.firebasestorage.app</div>
+            <div>VITE_FIREBASE_MESSAGING_SENDER_ID=284316249736</div>
+            <div>VITE_FIREBASE_APP_ID=1:284316249736:web:8beb212a836ac1243b793d</div>
+            <div>VITE_FIREBASE_DATABASE_ID=ai-studio-ff4d8365-afe4-42cb-ac7d-7f41f01611ab</div>
+          </div>
+          <p className="text-[13px] text-[#665F54] dark:text-[#A9A193]">
+            Copy these values from Firebase Console &gt; trygradly &gt; Project Settings &gt; Your apps into Vercel Environment Variables (and redeploy) or update <code className="font-mono">firebase-applet-config.json</code>.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  // Only block behind the loading screen when a returning logged-in session is initializing;
+  // logged-out visitors go straight to the auth page with zero loader or orange storm transition.
+  if (!appIsReady && (hasSessionHint || (authReady && isVerifiedUser))) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-[#F5F0E6] dark:bg-[#10100E] text-[#665F54] dark:text-[#A9A193]">
         <div className="flex flex-col items-center gap-3 text-center">

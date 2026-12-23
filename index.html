@@ -26,17 +26,27 @@
           }
         } catch (e) {}
 
-        document.documentElement.classList.add('gradly-loading');
+        var hasSession = false;
+        try {
+          hasSession = localStorage.getItem('gradly-has-session') === '1';
+        } catch (e) {}
 
         window.__gradlyLoaderState = {
+          active: hasSession,
           appReady: false,
           animReady: false,
           closed: false,
+          animTimer: null,
+          safetyTimer: null,
         };
+
+        if (hasSession) {
+          document.documentElement.classList.add('gradly-loading');
+        }
 
         window.__gradlyAppReady = function () {
           var s = window.__gradlyLoaderState;
-          if (!s || s.closed) return;
+          if (!s || s.closed || !s.active) return;
           s.appReady = true;
           if (typeof window.__gradlyTryFinishLoader === 'function') {
             window.__gradlyTryFinishLoader();
@@ -64,11 +74,16 @@
         position: fixed;
         inset: 0;
         z-index: 99999;
-        display: flex;
+        display: none;
         align-items: center;
         justify-content: center;
         overflow: hidden;
         pointer-events: all;
+      }
+
+      html.gradly-loading #gradly-loader,
+      #gradly-loader.is-opening {
+        display: flex;
       }
 
       #gradly-loader.is-opening {
@@ -519,8 +534,22 @@
         var minMs = reduced ? 350 : 3000;
         var exitDuration = reduced ? 220 : 880;
 
+        window.__gradlyClearLoaderTimers = function () {
+          if (s.animTimer) { window.clearTimeout(s.animTimer); s.animTimer = null; }
+          if (s.safetyTimer) { window.clearTimeout(s.safetyTimer); s.safetyTimer = null; }
+        };
+
+        window.__gradlyCancelLoader = function () {
+          window.__gradlyClearLoaderTimers();
+          s.active = false;
+          s.closed = true;
+          document.documentElement.classList.remove('gradly-loading', 'gradly-entering');
+          el.classList.remove('is-opening');
+        };
+
         window.__gradlyTryFinishLoader = function () {
-          if (s.closed || !s.animReady || !s.appReady) return;
+          if (!s.active || s.closed || !s.animReady || !s.appReady) return;
+          window.__gradlyClearLoaderTimers();
           s.closed = true;
           document.documentElement.classList.remove('gradly-loading');
           document.documentElement.classList.add('gradly-entering');
@@ -528,21 +557,46 @@
 
           window.setTimeout(function () {
             document.documentElement.classList.remove('gradly-entering');
-            if (el.parentNode) el.parentNode.removeChild(el);
+            el.classList.remove('is-opening');
           }, exitDuration);
         };
 
-        window.setTimeout(function () {
-          s.animReady = true;
-          window.__gradlyTryFinishLoader();
-        }, minMs);
+        window.__gradlyStartLoader = function () {
+          if (s.active && !s.closed) return;
+          window.__gradlyClearLoaderTimers();
+          s.active = true;
+          s.closed = false;
+          s.animReady = false;
+          s.appReady = false;
+          el.classList.remove('is-opening');
+          document.documentElement.classList.remove('gradly-entering');
+          document.documentElement.classList.add('gradly-loading');
 
-        // Safety fallback so a stalled network/auth call never traps the screen.
-        window.setTimeout(function () {
-          s.animReady = true;
-          s.appReady = true;
-          window.__gradlyTryFinishLoader();
-        }, 10000);
+          s.animTimer = window.setTimeout(function () {
+            s.animReady = true;
+            window.__gradlyTryFinishLoader();
+          }, minMs);
+
+          // Safety fallback so a stalled network/auth call never traps the screen.
+          s.safetyTimer = window.setTimeout(function () {
+            s.animReady = true;
+            s.appReady = true;
+            window.__gradlyTryFinishLoader();
+          }, 10000);
+        };
+
+        if (s.active) {
+          s.animTimer = window.setTimeout(function () {
+            s.animReady = true;
+            window.__gradlyTryFinishLoader();
+          }, minMs);
+
+          s.safetyTimer = window.setTimeout(function () {
+            s.animReady = true;
+            s.appReady = true;
+            window.__gradlyTryFinishLoader();
+          }, 10000);
+        }
       })();
     </script>
 
