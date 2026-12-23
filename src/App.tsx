@@ -31,11 +31,15 @@ import {
   where,
 } from 'firebase/firestore';
 import type {
+  AccentPreset,
   ActivityEvent,
   Chapter,
   ChapterStatus,
+  ChecklistTemplate,
+  MilestoneKey,
   NavSectionId,
   NotesFlagKey,
+  NotificationPrefs,
   ResourceFolder,
   ResourceRecord,
   ResourceType,
@@ -43,6 +47,7 @@ import type {
   Section,
   Subject,
   ThemePreference,
+  TimerDefaults,
   Topic,
   Workspace,
 } from './types/kmax';
@@ -92,6 +97,7 @@ import {
   updateSidebarCollapsed,
   updateSubject,
   updateTopic,
+  updateUserPreferences,
   updateUserProfileName,
   updateUserTheme,
   updateWorkspace,
@@ -291,6 +297,7 @@ import {
   updateTestRecord,
 } from './lib/assessmentService';
 import { HomeDashboard } from './components/HomeDashboard';
+import { IntegrationsView, type IntegrationsTab } from './components/IntegrationsView';
 import { KeyboardShortcutsModal } from './components/KeyboardShortcutsModal';
 import { MetricDetailDrawer } from './components/MetricDetailDrawer';
 import { MistakeNotebookView } from './components/MistakeNotebookView';
@@ -307,6 +314,13 @@ import { RevisionEngineView } from './components/RevisionEngineView';
 import { SettingsView } from './components/SettingsView';
 import { ShareProgressModal } from './components/ShareProgressModal';
 import { StagePlaceholderView } from './components/StagePlaceholderView';
+import {
+  buildFullBackupJson,
+  deleteAllUserDataAndAccount,
+  deleteWorkspaceData,
+  restoreBackupToWorkspace,
+} from './lib/accountDataService';
+import { clearWorkspaceToken } from './lib/workspaceGoogleService';
 import { StudentAnalyticsReport } from './components/StudentAnalyticsReport';
 import { StudySessionBar } from './components/StudySessionBar';
 import { StudySessionsView } from './components/StudySessionsView';
@@ -469,6 +483,19 @@ function GradlyApp() {
   const [mistakeLogs, setMistakeLogs] = useState<MistakeRecord[]>([]);
   const [testRecords, setTestRecords] = useState<TestRecord[]>([]);
   const [homeLayout, setHomeLayout] = useState<HomeLayoutPrefs | null>(null);
+  const [accentPreset, setAccentPreset] = useState<AccentPreset>('orange');
+  const [timerDefaults, setTimerDefaults] = useState<TimerDefaults>({
+    focusMinutes: 25,
+    breakMinutes: 5,
+    autoStartBreak: true,
+  });
+  const [notificationPrefs, setNotificationPrefs] = useState<NotificationPrefs>({
+    tasksDue: true,
+    revisionsDue: true,
+    upcomingTests: true,
+    scheduledSessions: true,
+  });
+  const [checklistTemplates, setChecklistTemplates] = useState<ChecklistTemplate[]>([]);
   const [analyticsTab, setAnalyticsTab] = useState<'overview' | 'report'>('overview');
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [planningRulesBlocked, setPlanningRulesBlocked] = useState(false);
@@ -865,6 +892,14 @@ function GradlyApp() {
         } else {
           setHomeLayout(null);
         }
+        setAccentPreset(settings.accentPreset ?? 'orange');
+        if (settings.timerDefaults) {
+          setTimerDefaults(settings.timerDefaults);
+        }
+        if (settings.notificationPrefs) {
+          setNotificationPrefs(settings.notificationPrefs);
+        }
+        setChecklistTemplates(Array.isArray(settings.checklistTemplates) ? settings.checklistTemplates : []);
 
         if (resolvedRole === 'viewer') {
           setAiSettings(null);
@@ -925,6 +960,7 @@ function GradlyApp() {
       setUser(nextUser);
       setAuthReady(true);
       if (!nextUser || !nextUser.emailVerified) {
+        clearWorkspaceToken(null);
         writeSessionHint(false);
         window.__gradlyCancelLoader?.();
         setActiveWorkspaceId('');
@@ -2252,6 +2288,7 @@ function GradlyApp() {
   };
 
   const handleSignOut = async () => {
+    clearWorkspaceToken(null);
     setAuthError(null);
     setPendingGoogleCred(null);
     clearPendingInviteCode();
@@ -3490,21 +3527,109 @@ function GradlyApp() {
     }
   };
 
-  const inAppNotifications = useMemo(
-    () =>
-      accountRole === 'student'
-        ? deriveInAppNotifications({
-            tasks,
-            revisionItems,
-            scheduleEvents,
-            testRecords,
-            mistakes: mistakeLogs,
-            questions,
-            subjects,
-          })
-        : [],
-    [accountRole, tasks, revisionItems, scheduleEvents, testRecords, mistakeLogs, questions, subjects]
-  );
+  useEffect(() => {
+    if (accentPreset === 'orange') {
+      document.documentElement.removeAttribute('data-accent');
+    } else {
+      document.documentElement.setAttribute('data-accent', accentPreset);
+    }
+  }, [accentPreset]);
+
+  const inAppNotifications = useMemo(() => {
+    if (accountRole !== 'student') return [];
+    const raw = deriveInAppNotifications({
+      tasks,
+      revisionItems,
+      scheduleEvents,
+      testRecords,
+      mistakes: mistakeLogs,
+      questions,
+      subjects,
+    });
+    return raw.filter((item) => {
+      if ((item.kind === 'task_overdue' || item.kind === 'task_due') && !notificationPrefs.tasksDue) return false;
+      if ((item.kind === 'revision_overdue' || item.kind === 'revision_due') && !notificationPrefs.revisionsDue) return false;
+      if (item.kind === 'test_upcoming' && !notificationPrefs.upcomingTests) return false;
+      if (item.kind === 'session_today' && !notificationPrefs.scheduledSessions) return false;
+      return true;
+    });
+  }, [accountRole, tasks, revisionItems, scheduleEvents, testRecords, mistakeLogs, questions, subjects, notificationPrefs]);
+
+  const handleBuildFullBackupJson = useCallback(() => {
+    if (!workspace) return '{}';
+    return buildFullBackupJson({
+      workspace,
+      userSettings: {
+        ownerId: uid,
+        activeWorkspaceId: workspace.id,
+        theme,
+        sidebarCollapsed,
+        accentPreset,
+        timerDefaults,
+        notificationPrefs,
+        checklistTemplates,
+      },
+      subjects,
+      sections,
+      chapters,
+      topics,
+      resourceFolders,
+      resources,
+      studioNotes,
+      tasks,
+      dailyReviews,
+      scheduleEvents,
+      studySessions,
+      revisionSettings,
+      revisionItems,
+      revisionLogs,
+      questionCollections,
+      questions,
+      quizAttempts,
+      mistakeLogs,
+      testRecords,
+    });
+  }, [
+    workspace,
+    uid,
+    theme,
+    sidebarCollapsed,
+    accentPreset,
+    timerDefaults,
+    notificationPrefs,
+    checklistTemplates,
+    subjects,
+    sections,
+    chapters,
+    topics,
+    resourceFolders,
+    resources,
+    studioNotes,
+    tasks,
+    dailyReviews,
+    scheduleEvents,
+    studySessions,
+    revisionSettings,
+    revisionItems,
+    revisionLogs,
+    questionCollections,
+    questions,
+    quizAttempts,
+    mistakeLogs,
+    testRecords,
+  ]);
+
+  const handleDownloadFullBackup = useCallback(() => {
+    const json = handleBuildFullBackupJson();
+    const blob = new Blob([json], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `gradly-full-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast('success', 'Full workspace backup downloaded.');
+  }, [handleBuildFullBackupJson, showToast]);
 
   const handleLogRevisionReview = async (
     item: RevisionItemRecord,
@@ -4097,6 +4222,68 @@ function GradlyApp() {
             onUpdateTeacherShareSubjects={handleUpdateTeacherShareSubjects}
             onOpenShareModal={() => setShareModalOpen(true)}
             onNotify={notifyForSharePanel}
+            accentPreset={accentPreset}
+            sidebarCollapsed={sidebarCollapsed}
+            timerDefaults={timerDefaults}
+            notificationPrefs={notificationPrefs}
+            checklistTemplates={checklistTemplates}
+            revisionSettings={effectiveRevisionSettings}
+            onSavePreferences={async (patch) => {
+              await runMutation(() => updateUserPreferences(user.uid, patch));
+              if (patch.accentPreset) setAccentPreset(patch.accentPreset);
+              if (patch.timerDefaults) setTimerDefaults(patch.timerDefaults);
+              if (patch.notificationPrefs) setNotificationPrefs(patch.notificationPrefs);
+            }}
+            onToggleSidebarDefault={async (collapsed) => {
+              setSidebarCollapsed(collapsed);
+              await runMutation(() => updateSidebarCollapsed(user.uid, collapsed));
+            }}
+            onSaveChecklistTemplates={async (next) => {
+              await runMutation(() => updateUserPreferences(user.uid, { checklistTemplates: next }));
+              setChecklistTemplates(next);
+            }}
+            onApplyTemplateToSubject={async (subjectId, enabledMilestones: MilestoneKey[]) => {
+              await runMutation(() => updateSubject(subjectId, { enabledMilestones }));
+            }}
+            onSaveRevisionSettings={handleSaveRevisionSettings}
+            onDownloadFullBackup={handleDownloadFullBackup}
+            onRestoreBackup={(summary, onStatus) =>
+              restoreBackupToWorkspace(user.uid, workspace.id, summary, subjects, onStatus)
+            }
+            onClearWorkspaceData={(onStatus) =>
+              deleteWorkspaceData(user.uid, workspace.id, onStatus)
+            }
+            onDeleteAllAccountData={async (onStatus) => {
+              clearWorkspaceToken(null);
+              const res = await deleteAllUserDataAndAccount(user.uid, onStatus);
+              return res;
+            }}
+          />
+        )}
+
+        {route.page === 'integrations' && (
+          <IntegrationsView
+            uid={user.uid}
+            workspace={workspace}
+            subjects={subjects}
+            chapters={chapters}
+            resources={resources}
+            tasks={tasks}
+            scheduleEvents={scheduleEvents}
+            testRecords={testRecords}
+            initialTab={(route.query.tab as IntegrationsTab) || 'overview'}
+            initialSubjectId={route.query.subject || ''}
+            onBuildFullBackupJson={handleBuildFullBackupJson}
+            onImportChaptersFromSheet={async (subjectId, rows) => {
+              const lines = rows.map((r) => (r.number ? `${r.number}. ${r.title}` : r.title));
+              const startOrder = chapters.filter((c) => c.subjectId === subjectId).length;
+              return bulkCreateChapters(user.uid, workspace.id, subjectId, '', '', lines, startOrder);
+            }}
+            onNavigate={handleSelectNavSection}
+            onOpenSubject={(sid) => navigateRoute('subjectWorkspace', { subject: sid })}
+            onOpenChapter={handleOpenChapter}
+            onBack={handleBack}
+            onNotify={notifyForSharePanel}
           />
         )}
 
@@ -4476,6 +4663,7 @@ function GradlyApp() {
           route.page !== 'subjects' &&
           route.page !== 'subjectWorkspace' &&
           route.page !== 'syllabus' &&
+          route.page !== 'integrations' &&
           route.page !== 'settings' &&
           route.page !== 'account' &&
           route.page !== 'join' && (
@@ -4573,6 +4761,13 @@ function GradlyApp() {
             subject: ch.subjectId,
             chapter: ch.id,
             noteId,
+          })
+        }
+        onOpenIntegrationsForChapter={(ch, intTab) =>
+          navigateRoute('integrations', {
+            tab: intTab || 'notebooklm',
+            subject: ch.subjectId,
+            chapter: ch.id,
           })
         }
         assistantThreads={assistantThreads}

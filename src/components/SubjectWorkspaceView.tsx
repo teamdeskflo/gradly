@@ -852,24 +852,57 @@ export function SubjectWorkspaceView({
 
       {/* Tab 4: Resources (all resource types for this subject) */}
       {activeTab === 'resources' && (
-        <ResourcesLibraryPanel
-          subjects={subjects}
-          chapters={chapters}
-          folders={folders}
-          resources={resources}
-          scopedSubjectId={subject.id}
-          onOpenAdd={onOpenAddResource}
-          onOpenResource={onOpenResource}
-          onUpdateResource={onUpdateResource}
-          onDuplicateResource={onDuplicateResource}
-          onDeleteResource={onDeleteResource}
-          onBulkUpdateResources={onBulkUpdateResources}
-          onBulkDeleteResources={onBulkDeleteResources}
-          onCreateFolder={onCreateFolder}
-          onRenameFolder={onRenameFolder}
-          onDeleteFolder={onDeleteFolder}
-          onOpenChapter={onOpenChapter}
-        />
+        <div className="space-y-4">
+          <div className="rounded-2xl border border-[#DDD4C3] dark:border-[#2F2C27] bg-[#FCF9F4] dark:bg-[#191815] px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-[13px]">
+            <span className="text-[#665F54] dark:text-[#A9A193]">
+              <strong className="text-[#292723] dark:text-[#F5F0E6]">
+                {resources.filter((r) => !r.archived && r.subjectId === subject.id && r.resourceType === 'notebooklm').length}
+              </strong>{' '}
+              NotebookLM link{resources.filter((r) => !r.archived && r.subjectId === subject.id && r.resourceType === 'notebooklm').length === 1 ? '' : 's'} · Google Drive, Calendar &amp; Sheets available in Integrations
+            </span>
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                onClick={() => onNavigateRoute('integrations', { tab: 'notebooklm', subject: subject.id })}
+                className="font-semibold text-[#FF6A00] hover:underline"
+              >
+                NotebookLM Bridge
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigateRoute('integrations', { tab: 'sheets', subject: subject.id })}
+                className="font-medium text-[#292723] dark:text-[#F5F0E6] hover:text-[#FF6A00]"
+              >
+                Export to Sheets
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigateRoute('settings')}
+                className="font-medium text-[#665F54] dark:text-[#A9A193] hover:text-[#FF6A00]"
+              >
+                Templates
+              </button>
+            </div>
+          </div>
+          <ResourcesLibraryPanel
+            subjects={subjects}
+            chapters={chapters}
+            folders={folders}
+            resources={resources}
+            scopedSubjectId={subject.id}
+            onOpenAdd={onOpenAddResource}
+            onOpenResource={onOpenResource}
+            onUpdateResource={onUpdateResource}
+            onDuplicateResource={onDuplicateResource}
+            onDeleteResource={onDeleteResource}
+            onBulkUpdateResources={onBulkUpdateResources}
+            onBulkDeleteResources={onBulkDeleteResources}
+            onCreateFolder={onCreateFolder}
+            onRenameFolder={onRenameFolder}
+            onDeleteFolder={onDeleteFolder}
+            onOpenChapter={onOpenChapter}
+          />
+        </div>
       )}
 
       {/* Tab 5: Practice & Questions (real Question Bank + Mistake Notebook + AI tools) */}

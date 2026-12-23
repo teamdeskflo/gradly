@@ -206,6 +206,28 @@ export interface UserProfile {
   updatedAt?: Timestamp | null;
 }
 
+export type AccentPreset = 'orange' | 'amber' | 'terracotta' | 'slate';
+
+export interface TimerDefaults {
+  focusMinutes: number;
+  breakMinutes: number;
+  autoStartBreak: boolean;
+}
+
+export interface NotificationPrefs {
+  tasksDue: boolean;
+  revisionsDue: boolean;
+  upcomingTests: boolean;
+  scheduledSessions: boolean;
+}
+
+export interface ChecklistTemplate {
+  id: string;
+  name: string;
+  enabledMilestones: MilestoneKey[];
+  description?: string;
+}
+
 export interface UserSettings {
   ownerId: string;
   activeWorkspaceId: string;
@@ -216,6 +238,10 @@ export interface UserSettings {
     order: string[];
     hidden: string[];
   };
+  accentPreset?: AccentPreset;
+  timerDefaults?: TimerDefaults;
+  notificationPrefs?: NotificationPrefs;
+  checklistTemplates?: ChecklistTemplate[];
   createdAt?: Timestamp | null;
   updatedAt?: Timestamp | null;
 }
@@ -491,6 +517,6 @@ export const NAV_ITEMS: NavItemConfig[] = [
   { id: 'tests', label: 'Tests & Exams', group: 'Assessment', stage: 4, built: true },
   { id: 'analytics', label: 'Analytics', group: 'Assessment', stage: 4, built: true },
   { id: 'ai', label: 'AI Assistant', group: 'Intelligence', stage: 5, built: true },
-  { id: 'integrations', label: 'Resources & Integrations', group: 'Intelligence', stage: 5, built: false },
+  { id: 'integrations', label: 'Resources & Integrations', group: 'Intelligence', stage: 5, built: true },
   { id: 'settings', label: 'Settings', group: 'System', stage: 1, built: true },
 ];

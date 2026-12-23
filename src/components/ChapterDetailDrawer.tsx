@@ -159,6 +159,7 @@ interface ChapterDetailDrawerProps {
   onOpenQuestionsForChapter?: (chapter: Chapter, questionId?: string) => void;
   onOpenMistakesForChapter?: (chapter: Chapter, mistakeId?: string) => void;
   onOpenTestsForChapter?: (chapter: Chapter, testId?: string) => void;
+  onOpenIntegrationsForChapter?: (chapter: Chapter, tab?: 'overview' | 'drive' | 'calendar' | 'sheets' | 'notebooklm') => void;
 }
 
 const GROUPS = ['Learning', 'Practice', 'Assessment', 'Revision'] as const;
@@ -207,6 +208,7 @@ export function ChapterDetailDrawer({
   onOpenQuestionsForChapter,
   onOpenMistakesForChapter,
   onOpenTestsForChapter,
+  onOpenIntegrationsForChapter,
 }: ChapterDetailDrawerProps) {
   const [title, setTitle] = useState('');
   const [number, setNumber] = useState('');
@@ -999,6 +1001,32 @@ export function ChapterDetailDrawer({
                     );
                   })}
                 </ul>
+              )}
+
+              {onOpenIntegrationsForChapter && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#DDD4C3] dark:border-[#2F2C27] bg-[#F5F0E6]/60 dark:bg-[#10100E]/60 px-3.5 py-2.5 text-[12px]">
+                  <span className="text-[#665F54] dark:text-[#A9A193]">
+                    {linkedResources.filter((r) => r.resourceType === 'notebooklm').length > 0
+                      ? `${linkedResources.filter((r) => r.resourceType === 'notebooklm').length} NotebookLM link${linkedResources.filter((r) => r.resourceType === 'notebooklm').length === 1 ? '' : 's'} attached`
+                      : 'Attach a manual NotebookLM URL or sync this chapter'}
+                  </span>
+                  <div className="flex items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => onOpenIntegrationsForChapter(chapter, 'notebooklm')}
+                      className="font-semibold text-[#FF6A00] hover:underline"
+                    >
+                      NotebookLM Bridge
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onOpenIntegrationsForChapter(chapter, 'calendar')}
+                      className="font-medium text-[#292723] dark:text-[#F5F0E6] hover:text-[#FF6A00]"
+                    >
+                      Calendar Sync
+                    </button>
+                  </div>
+                </div>
               )}
             </section>
           )}

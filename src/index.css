@@ -20,6 +20,22 @@
   --border-hairline: #DDD4C3;
   --ink-primary: #292723;
   --ink-muted: #665F54;
+  --accent-primary: #FF6A00;
+}
+
+html[data-accent="amber"] {
+  --accent-primary: #D97706;
+  --color-gradly-orange: #D97706;
+}
+
+html[data-accent="terracotta"] {
+  --accent-primary: #C2410C;
+  --color-gradly-orange: #C2410C;
+}
+
+html[data-accent="slate"] {
+  --accent-primary: #334155;
+  --color-gradly-orange: #334155;
 }
 
 .dark {

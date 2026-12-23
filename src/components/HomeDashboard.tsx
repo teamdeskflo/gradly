@@ -1949,15 +1949,31 @@ export function HomeDashboard({
       <section className="bg-[#FCF9F4] dark:bg-[#191815] border border-[#DDD4C3] dark:border-[#2F2C27] rounded-2xl px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <p className="text-[13px] text-[#665F54] dark:text-[#A9A193] leading-relaxed">
           <span className="font-semibold text-[#292723] dark:text-[#F5F0E6]">Gradly Active Modules:</span>{' '}
-          Workspaces, Subjects &amp; Syllabus, Notes Studio, AI Assistant, Tasks &amp; Daily Planner, Spaced Revision, Question Bank &amp; Quizzes, Mistake Notebook, Tests &amp; Exams, Analytics &amp; Reports, Timetable &amp; Calendar, Focus Sessions, and Notes Library.
+          Workspaces, Subjects &amp; Syllabus, Notes Studio, AI Assistant, Tasks &amp; Daily Planner, Spaced Revision, Question Bank &amp; Quizzes, Mistake Notebook, Tests &amp; Exams, Analytics &amp; Reports, Timetable &amp; Calendar, Focus Sessions, Notes Library, Integrations, and Backup &amp; Settings.
         </p>
-        <button
-          type="button"
-          onClick={() => onNavigateRoute('notes', { tab: 'matrix' })}
-          className="text-[13px] font-semibold text-[#FF6A00] hover:underline whitespace-nowrap shrink-0"
-        >
-          View readiness matrix
-        </button>
+        <div className="flex flex-wrap items-center gap-4 shrink-0 text-[13px] font-semibold">
+          <button
+            type="button"
+            onClick={() => onNavigateRoute('integrations')}
+            className="text-[#292723] dark:text-[#F5F0E6] hover:text-[#FF6A00] hover:underline whitespace-nowrap"
+          >
+            Integrations
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigateRoute('settings')}
+            className="text-[#292723] dark:text-[#F5F0E6] hover:text-[#FF6A00] hover:underline whitespace-nowrap"
+          >
+            Backup &amp; Settings
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigateRoute('notes', { tab: 'matrix' })}
+            className="text-[#FF6A00] hover:underline whitespace-nowrap"
+          >
+            Readiness matrix
+          </button>
+        </div>
       </section>
     </div>
   );

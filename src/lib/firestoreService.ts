@@ -194,6 +194,53 @@ export async function updateHomeLayout(
   }
 }
 
+export async function updateUserPreferences(
+  uid: string,
+  patch: {
+    accentPreset?: 'orange' | 'amber' | 'terracotta' | 'slate';
+    timerDefaults?: { focusMinutes: number; breakMinutes: number; autoStartBreak: boolean };
+    notificationPrefs?: {
+      tasksDue: boolean;
+      revisionsDue: boolean;
+      upcomingTests: boolean;
+      scheduledSessions: boolean;
+    };
+    checklistTemplates?: { id: string; name: string; enabledMilestones: string[]; description?: string }[];
+  }
+): Promise<void> {
+  const path = `userSettings/${uid}`;
+  try {
+    const payload: Record<string, unknown> = { updatedAt: serverTimestamp() };
+    if (patch.accentPreset) payload.accentPreset = patch.accentPreset;
+    if (patch.timerDefaults) {
+      payload.timerDefaults = {
+        focusMinutes: Math.min(180, Math.max(5, Math.round(patch.timerDefaults.focusMinutes))),
+        breakMinutes: Math.min(60, Math.max(1, Math.round(patch.timerDefaults.breakMinutes))),
+        autoStartBreak: Boolean(patch.timerDefaults.autoStartBreak),
+      };
+    }
+    if (patch.notificationPrefs) {
+      payload.notificationPrefs = {
+        tasksDue: Boolean(patch.notificationPrefs.tasksDue),
+        revisionsDue: Boolean(patch.notificationPrefs.revisionsDue),
+        upcomingTests: Boolean(patch.notificationPrefs.upcomingTests),
+        scheduledSessions: Boolean(patch.notificationPrefs.scheduledSessions),
+      };
+    }
+    if (patch.checklistTemplates) {
+      payload.checklistTemplates = patch.checklistTemplates.slice(0, 8).map((t) => ({
+        id: clip(t.id, 60),
+        name: clip(t.name, 60),
+        description: clip(t.description ?? '', 200),
+        enabledMilestones: t.enabledMilestones.slice(0, 14),
+      }));
+    }
+    await updateDoc(doc(db, 'userSettings', uid), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
 export async function switchActiveWorkspace(uid: string, workspaceId: string): Promise<void> {
   const path = `userSettings/${uid}`;
   try {

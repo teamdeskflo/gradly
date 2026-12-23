@@ -622,6 +622,14 @@ export function CalendarTimetableView({
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
+            onClick={() => onNavigateRoute('integrations', { tab: 'calendar' })}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-[14px] font-medium bg-[#FCF9F4] dark:bg-[#191815] border border-[#DDD4C3] dark:border-[#2F2C27] hover:border-[#FF6A00] rounded-xl"
+          >
+            <Calendar className="w-4 h-4 text-[#FF6A00]" />
+            Google Calendar
+          </button>
+          <button
+            type="button"
             onClick={() => openCreateModal({ kind: 'test_exam', recurring: false })}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 text-[14px] font-medium bg-[#FCF9F4] dark:bg-[#191815] border border-[#DDD4C3] dark:border-[#2F2C27] hover:border-[#FF6A00] rounded-xl"
           >

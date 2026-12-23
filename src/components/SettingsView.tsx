@@ -1,22 +1,35 @@
 import { useEffect, useState } from 'react';
 import { Archive, ArchiveRestore, Check, Download, Eye, EyeOff, Link2, LogOut, Plus, Share2, ShieldCheck } from 'lucide-react';
 import {
+  type AccentPreset,
   type Chapter,
+  type ChecklistTemplate,
+  type MilestoneKey,
   type NavSectionId,
+  type NotificationPrefs,
   type Section,
   type Subject,
   type ThemePreference,
+  type TimerDefaults,
   type Topic,
   WEEKDAYS,
   type Workspace,
 } from '../types/kmax';
 import type { PreferredAiProvider, UserAiSettings } from '../types/notesStudio';
+import type { RevisionSettingsRecord } from '../types/revision';
 import type { ProgressInvite, ProgressLink, ViewerRole } from '../types/sharing';
+import type { BackupPreviewSummary, RestoreProgressResult } from '../lib/accountDataService';
 import { formatAuthError, getFirebaseProjectInfo } from '../lib/firebase';
 import { buildWorkspaceBackupJson } from '../lib/firestoreService';
 import { AiProviderSettingsCard } from './AiProviderSettingsCard';
 import { Breadcrumbs } from './Breadcrumbs';
 import { ShareProgressPanel } from './ShareProgressModal';
+import {
+  BackupRestoreAndDangerPanel,
+  ConnectedIntegrationsSummaryCard,
+  PreferencesExtrasPanel,
+  TemplatesAndIntervalsPanel,
+} from './SettingsExtrasPanels';
 
 interface SettingsViewProps {
   workspace: Workspace;
@@ -76,6 +89,29 @@ interface SettingsViewProps {
   onUpdateTeacherShareSubjects?: (linkId: string, allowedSubjectIds: string[]) => Promise<void>;
   onOpenShareModal?: () => void;
   onNotify?: (message: string, variant?: 'success' | 'error' | 'info') => void;
+  accentPreset?: AccentPreset;
+  sidebarCollapsed?: boolean;
+  timerDefaults?: TimerDefaults;
+  notificationPrefs?: NotificationPrefs;
+  checklistTemplates?: ChecklistTemplate[];
+  revisionSettings?: RevisionSettingsRecord | null;
+  onSavePreferences?: (patch: {
+    accentPreset?: AccentPreset;
+    timerDefaults?: TimerDefaults;
+    notificationPrefs?: NotificationPrefs;
+  }) => Promise<void>;
+  onToggleSidebarDefault?: (collapsed: boolean) => Promise<void>;
+  onSaveChecklistTemplates?: (templates: ChecklistTemplate[]) => Promise<void>;
+  onApplyTemplateToSubject?: (subjectId: string, enabledMilestones: MilestoneKey[]) => Promise<void>;
+  onSaveRevisionSettings?: (updates: {
+    defaultIntervals: number[];
+    autoAdjustByConfidence: boolean;
+    targetConfidence: number;
+  }) => Promise<void>;
+  onDownloadFullBackup?: () => void;
+  onRestoreBackup?: (summary: BackupPreviewSummary, onStatus: (msg: string) => void) => Promise<RestoreProgressResult>;
+  onClearWorkspaceData?: (onStatus: (msg: string) => void) => Promise<number>;
+  onDeleteAllAccountData?: (onStatus: (msg: string) => void) => Promise<{ deletedDocs: number; authDeleted: boolean; requiresRecentLogin: boolean }>;
 }
 
 export function SettingsView({
@@ -112,6 +148,21 @@ export function SettingsView({
   onUpdateTeacherShareSubjects,
   onOpenShareModal,
   onNotify,
+  accentPreset = 'orange',
+  sidebarCollapsed = false,
+  timerDefaults = { focusMinutes: 25, breakMinutes: 5, autoStartBreak: true },
+  notificationPrefs = { tasksDue: true, revisionsDue: true, upcomingTests: true, scheduledSessions: true },
+  checklistTemplates = [],
+  revisionSettings = null,
+  onSavePreferences,
+  onToggleSidebarDefault,
+  onSaveChecklistTemplates,
+  onApplyTemplateToSubject,
+  onSaveRevisionSettings,
+  onDownloadFullBackup,
+  onRestoreBackup,
+  onClearWorkspaceData,
+  onDeleteAllAccountData,
 }: SettingsViewProps) {
   const [name, setName] = useState(workspace.name);
   const [studentName, setStudentName] = useState(workspace.studentName ?? userDisplayName);
@@ -526,6 +577,32 @@ export function SettingsView({
         </div>
       </section>
 
+      {onSavePreferences && onToggleSidebarDefault && (
+        <PreferencesExtrasPanel
+          accentPreset={accentPreset}
+          sidebarCollapsed={sidebarCollapsed}
+          timerDefaults={timerDefaults}
+          notificationPrefs={notificationPrefs}
+          onSavePreferences={onSavePreferences}
+          onToggleSidebarDefault={onToggleSidebarDefault}
+          onNotify={onNotify}
+        />
+      )}
+
+      {onSaveChecklistTemplates && onApplyTemplateToSubject && onSaveRevisionSettings && (
+        <TemplatesAndIntervalsPanel
+          subjects={subjects}
+          templates={checklistTemplates}
+          revisionSettings={revisionSettings}
+          onSaveTemplates={onSaveChecklistTemplates}
+          onApplyTemplateToSubject={onApplyTemplateToSubject}
+          onSaveRevisionSettings={onSaveRevisionSettings}
+          onNotify={onNotify}
+        />
+      )}
+
+      <ConnectedIntegrationsSummaryCard onNavigate={onNavigate} />
+
       {aiSettings && onUpdateAiSettings && (
         <AiProviderSettingsCard
           aiSettings={aiSettings}
@@ -533,40 +610,51 @@ export function SettingsView({
         />
       )}
 
-      {/* Data Backup & Privacy */}
-      <section className="bg-[#FCF9F4] dark:bg-[#191815] border border-[#DDD4C3] dark:border-[#2F2C27] rounded-2xl p-6 space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div>
-            <h2 className="font-display text-[20px] font-semibold leading-[1.3] tracking-[-0.015em] text-[#292723] dark:text-[#F5F0E6]">
-              Data Export
-            </h2>
-            <p className="text-[13px] text-[#665F54] dark:text-[#A9A193] mt-0.5">
-              Download a JSON backup of your active workspace, subjects, units, chapters, and topics.
-            </p>
+      {onDownloadFullBackup && onRestoreBackup && onClearWorkspaceData && onDeleteAllAccountData ? (
+        <BackupRestoreAndDangerPanel
+          workspace={workspace}
+          onDownloadFullBackup={onDownloadFullBackup}
+          onDownloadStructureBackup={handleDownloadBackup}
+          onRestoreBackup={onRestoreBackup}
+          onClearWorkspaceData={onClearWorkspaceData}
+          onDeleteAllAccountData={onDeleteAllAccountData}
+          onNotify={onNotify}
+        />
+      ) : (
+        <section className="bg-[#FCF9F4] dark:bg-[#191815] border border-[#DDD4C3] dark:border-[#2F2C27] rounded-2xl p-6 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div>
+              <h2 className="font-display text-[20px] font-semibold leading-[1.3] tracking-[-0.015em] text-[#292723] dark:text-[#F5F0E6]">
+                Data Export
+              </h2>
+              <p className="text-[13px] text-[#665F54] dark:text-[#A9A193] mt-0.5">
+                Download a JSON backup of your active workspace, subjects, units, chapters, and topics.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleDownloadBackup}
+              className="inline-flex items-center gap-2 px-4 py-2 text-[13px] font-medium text-[#292723] dark:text-[#F5F0E6] bg-[#F5F0E6] dark:bg-[#10100E] border border-[#DDD4C3] dark:border-[#2F2C27] hover:bg-[#EAE2D3] dark:hover:bg-[#24221E] rounded-lg whitespace-nowrap shrink-0"
+            >
+              <Download className="w-4 h-4" />
+              Export JSON
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={handleDownloadBackup}
-            className="inline-flex items-center gap-2 px-4 py-2 text-[13px] font-medium text-[#292723] dark:text-[#F5F0E6] bg-[#F5F0E6] dark:bg-[#10100E] border border-[#DDD4C3] dark:border-[#2F2C27] hover:bg-[#EAE2D3] dark:hover:bg-[#24221E] rounded-lg whitespace-nowrap shrink-0"
-          >
-            <Download className="w-4 h-4" />
-            Export JSON
-          </button>
-        </div>
+        </section>
+      )}
 
-        <div className="pt-4 border-t border-[#DDD4C3]/70 dark:border-[#2F2C27] space-y-2 text-[13px] text-[#665F54] dark:text-[#A9A193]">
-          <div className="flex items-center gap-2 text-[#292723] dark:text-[#F5F0E6] font-medium">
-            <ShieldCheck className="w-4 h-4 text-[#FF6A00] dark:text-[#FF6A00]" />
-            <span>Firebase Security & Privacy</span>
-          </div>
-          <p className="leading-relaxed">
-            Connected to project{' '}
-            <span className="font-mono text-[#292723] dark:text-[#F5F0E6]">{fbInfo.projectId}</span>{' '}
-            (database{' '}
-            <span className="font-mono text-[#292723] dark:text-[#F5F0E6]">{fbInfo.databaseId}</span>
-            ). Firestore rules restrict every record strictly to your signed-in Google account with verified email enforcement.
-          </p>
+      <section className="bg-[#FCF9F4] dark:bg-[#191815] border border-[#DDD4C3] dark:border-[#2F2C27] rounded-2xl p-5 space-y-2 text-[13px] text-[#665F54] dark:text-[#A9A193]">
+        <div className="flex items-center gap-2 text-[#292723] dark:text-[#F5F0E6] font-medium">
+          <ShieldCheck className="w-4 h-4 text-[#FF6A00]" />
+          <span>Firebase Security &amp; Privacy</span>
         </div>
+        <p className="leading-relaxed">
+          Connected to project{' '}
+          <span className="font-mono text-[#292723] dark:text-[#F5F0E6]">{fbInfo.projectId}</span>{' '}
+          (database{' '}
+          <span className="font-mono text-[#292723] dark:text-[#F5F0E6]">{fbInfo.databaseId}</span>
+          ). Firestore rules restrict every record strictly to your signed-in account with verified email enforcement.
+        </p>
       </section>
 
       {/* Account & Linked Sign-In Methods */}

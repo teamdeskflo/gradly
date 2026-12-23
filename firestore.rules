@@ -264,15 +264,50 @@ service cloud.firestore {
         && (!('hidden' in h) || (h.hidden is list && h.hidden.size() <= 20));
     }
 
+    function isValidAccentPreset(val) {
+      return val in ['orange', 'amber', 'terracotta', 'slate'];
+    }
+
+    function isValidTimerDefaults(t) {
+      return t is map
+        && t.keys().hasAll(['focusMinutes', 'breakMinutes', 'autoStartBreak'])
+        && t.keys().hasOnly(['focusMinutes', 'breakMinutes', 'autoStartBreak'])
+        && t.focusMinutes is number && t.focusMinutes >= 5 && t.focusMinutes <= 180
+        && t.breakMinutes is number && t.breakMinutes >= 1 && t.breakMinutes <= 60
+        && t.autoStartBreak is bool;
+    }
+
+    function isValidNotificationPrefs(n) {
+      return n is map
+        && n.keys().hasAll(['tasksDue', 'revisionsDue', 'upcomingTests', 'scheduledSessions'])
+        && n.keys().hasOnly(['tasksDue', 'revisionsDue', 'upcomingTests', 'scheduledSessions'])
+        && n.tasksDue is bool
+        && n.revisionsDue is bool
+        && n.upcomingTests is bool
+        && n.scheduledSessions is bool;
+    }
+
+    function isValidChecklistTemplates(list) {
+      return list is list && list.size() <= 8;
+    }
+
     function isValidUserSettings(data) {
       return data.keys().hasAll(['ownerId', 'activeWorkspaceId', 'theme', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['ownerId', 'activeWorkspaceId', 'theme', 'sidebarCollapsed', 'accountRole', 'homeLayout', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'ownerId', 'activeWorkspaceId', 'theme', 'sidebarCollapsed', 'accountRole',
+          'homeLayout', 'accentPreset', 'timerDefaults', 'notificationPrefs',
+          'checklistTemplates', 'createdAt', 'updatedAt'
+        ])
         && data.ownerId == request.auth.uid
         && isOptionalId(data.activeWorkspaceId)
         && isValidTheme(data.theme)
         && (!('sidebarCollapsed' in data) || data.sidebarCollapsed is bool)
         && (!('accountRole' in data) || isValidAccountRole(data.accountRole))
         && (!('homeLayout' in data) || isValidHomeLayout(data.homeLayout))
+        && (!('accentPreset' in data) || isValidAccentPreset(data.accentPreset))
+        && (!('timerDefaults' in data) || isValidTimerDefaults(data.timerDefaults))
+        && (!('notificationPrefs' in data) || isValidNotificationPrefs(data.notificationPrefs))
+        && (!('checklistTemplates' in data) || isValidChecklistTemplates(data.checklistTemplates))
         && data.createdAt == request.time
         && data.updatedAt == request.time;
     }
@@ -1184,11 +1219,19 @@ service cloud.firestore {
         && incoming().ownerId == existing().ownerId
         && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['activeWorkspaceId', 'theme', 'sidebarCollapsed', 'accountRole', 'homeLayout', 'updatedAt'])
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'activeWorkspaceId', 'theme', 'sidebarCollapsed', 'accountRole',
+          'homeLayout', 'accentPreset', 'timerDefaults', 'notificationPrefs',
+          'checklistTemplates', 'updatedAt'
+        ])
         && (!('activeWorkspaceId' in incoming().diff(existing()).affectedKeys()) || isOptionalId(incoming().activeWorkspaceId))
         && (!('theme' in incoming().diff(existing()).affectedKeys()) || isValidTheme(incoming().theme))
         && (!('sidebarCollapsed' in incoming().diff(existing()).affectedKeys()) || incoming().sidebarCollapsed is bool)
         && (!('homeLayout' in incoming().diff(existing()).affectedKeys()) || isValidHomeLayout(incoming().homeLayout))
+        && (!('accentPreset' in incoming().diff(existing()).affectedKeys()) || isValidAccentPreset(incoming().accentPreset))
+        && (!('timerDefaults' in incoming().diff(existing()).affectedKeys()) || isValidTimerDefaults(incoming().timerDefaults))
+        && (!('notificationPrefs' in incoming().diff(existing()).affectedKeys()) || isValidNotificationPrefs(incoming().notificationPrefs))
+        && (!('checklistTemplates' in incoming().diff(existing()).affectedKeys()) || isValidChecklistTemplates(incoming().checklistTemplates))
         && (!('accountRole' in incoming().diff(existing()).affectedKeys())
           || (isValidAccountRole(incoming().accountRole)
             && (!('accountRole' in existing()) || existing().accountRole != 'viewer' || incoming().accountRole == 'viewer')));

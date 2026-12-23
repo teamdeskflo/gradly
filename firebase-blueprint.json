@@ -25,6 +25,10 @@
         "sidebarCollapsed": { "type": "boolean" },
         "accountRole": { "type": "string", "enum": ["student", "viewer"] },
         "homeLayout": { "type": "object", "description": "Per-user Home module order and hidden module IDs." },
+        "accentPreset": { "type": "string", "enum": ["orange", "amber", "terracotta", "slate"] },
+        "timerDefaults": { "type": "object", "description": "Default focus/break minutes and auto-start break flag." },
+        "notificationPrefs": { "type": "object", "description": "In-app notification category toggles." },
+        "checklistTemplates": { "type": "array", "description": "Up to 8 custom milestone checklist templates." },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
