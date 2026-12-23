@@ -2842,6 +2842,110 @@ function GradlyApp() {
     }
   }, [appIsReady, authReady, isVerifiedUser]);
 
+  useEffect(() => {
+    if (accentPreset === 'orange') {
+      document.documentElement.removeAttribute('data-accent');
+    } else {
+      document.documentElement.setAttribute('data-accent', accentPreset);
+    }
+  }, [accentPreset]);
+
+  const inAppNotifications = useMemo(() => {
+    if (accountRole !== 'student') return [];
+    const raw = deriveInAppNotifications({
+      tasks,
+      revisionItems,
+      scheduleEvents,
+      testRecords,
+      mistakes: mistakeLogs,
+      questions,
+      subjects,
+    });
+    return raw.filter((item) => {
+      if ((item.kind === 'task_overdue' || item.kind === 'task_due') && !notificationPrefs.tasksDue) return false;
+      if ((item.kind === 'revision_overdue' || item.kind === 'revision_due') && !notificationPrefs.revisionsDue) return false;
+      if (item.kind === 'test_upcoming' && !notificationPrefs.upcomingTests) return false;
+      if (item.kind === 'session_today' && !notificationPrefs.scheduledSessions) return false;
+      return true;
+    });
+  }, [accountRole, tasks, revisionItems, scheduleEvents, testRecords, mistakeLogs, questions, subjects, notificationPrefs]);
+
+  const handleBuildFullBackupJson = useCallback(() => {
+    if (!workspace) return '{}';
+    return buildFullBackupJson({
+      workspace,
+      userSettings: {
+        ownerId: uid,
+        activeWorkspaceId: workspace.id,
+        theme,
+        sidebarCollapsed,
+        accentPreset,
+        timerDefaults,
+        notificationPrefs,
+        checklistTemplates,
+      },
+      subjects,
+      sections,
+      chapters,
+      topics,
+      resourceFolders,
+      resources,
+      studioNotes,
+      tasks,
+      dailyReviews,
+      scheduleEvents,
+      studySessions,
+      revisionSettings,
+      revisionItems,
+      revisionLogs,
+      questionCollections,
+      questions,
+      quizAttempts,
+      mistakeLogs,
+      testRecords,
+    });
+  }, [
+    workspace,
+    uid,
+    theme,
+    sidebarCollapsed,
+    accentPreset,
+    timerDefaults,
+    notificationPrefs,
+    checklistTemplates,
+    subjects,
+    sections,
+    chapters,
+    topics,
+    resourceFolders,
+    resources,
+    studioNotes,
+    tasks,
+    dailyReviews,
+    scheduleEvents,
+    studySessions,
+    revisionSettings,
+    revisionItems,
+    revisionLogs,
+    questionCollections,
+    questions,
+    quizAttempts,
+    mistakeLogs,
+    testRecords,
+  ]);
+
+  const handleDownloadFullBackup = useCallback(() => {
+    const json = handleBuildFullBackupJson();
+    const blob = new Blob([json], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `gradly-full-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast('success', 'Full workspace backup downloaded.');
+  }, [handleBuildFullBackupJson, showToast]);
+
   if (firebaseConfigError) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-[#F5F0E6] dark:bg-[#10100E] px-6 py-10 text-[#292723] dark:text-[#F5F0E6]">
@@ -3526,110 +3630,6 @@ function GradlyApp() {
       navigateRoute('mistakes', { mistakeId: id });
     }
   };
-
-  useEffect(() => {
-    if (accentPreset === 'orange') {
-      document.documentElement.removeAttribute('data-accent');
-    } else {
-      document.documentElement.setAttribute('data-accent', accentPreset);
-    }
-  }, [accentPreset]);
-
-  const inAppNotifications = useMemo(() => {
-    if (accountRole !== 'student') return [];
-    const raw = deriveInAppNotifications({
-      tasks,
-      revisionItems,
-      scheduleEvents,
-      testRecords,
-      mistakes: mistakeLogs,
-      questions,
-      subjects,
-    });
-    return raw.filter((item) => {
-      if ((item.kind === 'task_overdue' || item.kind === 'task_due') && !notificationPrefs.tasksDue) return false;
-      if ((item.kind === 'revision_overdue' || item.kind === 'revision_due') && !notificationPrefs.revisionsDue) return false;
-      if (item.kind === 'test_upcoming' && !notificationPrefs.upcomingTests) return false;
-      if (item.kind === 'session_today' && !notificationPrefs.scheduledSessions) return false;
-      return true;
-    });
-  }, [accountRole, tasks, revisionItems, scheduleEvents, testRecords, mistakeLogs, questions, subjects, notificationPrefs]);
-
-  const handleBuildFullBackupJson = useCallback(() => {
-    if (!workspace) return '{}';
-    return buildFullBackupJson({
-      workspace,
-      userSettings: {
-        ownerId: uid,
-        activeWorkspaceId: workspace.id,
-        theme,
-        sidebarCollapsed,
-        accentPreset,
-        timerDefaults,
-        notificationPrefs,
-        checklistTemplates,
-      },
-      subjects,
-      sections,
-      chapters,
-      topics,
-      resourceFolders,
-      resources,
-      studioNotes,
-      tasks,
-      dailyReviews,
-      scheduleEvents,
-      studySessions,
-      revisionSettings,
-      revisionItems,
-      revisionLogs,
-      questionCollections,
-      questions,
-      quizAttempts,
-      mistakeLogs,
-      testRecords,
-    });
-  }, [
-    workspace,
-    uid,
-    theme,
-    sidebarCollapsed,
-    accentPreset,
-    timerDefaults,
-    notificationPrefs,
-    checklistTemplates,
-    subjects,
-    sections,
-    chapters,
-    topics,
-    resourceFolders,
-    resources,
-    studioNotes,
-    tasks,
-    dailyReviews,
-    scheduleEvents,
-    studySessions,
-    revisionSettings,
-    revisionItems,
-    revisionLogs,
-    questionCollections,
-    questions,
-    quizAttempts,
-    mistakeLogs,
-    testRecords,
-  ]);
-
-  const handleDownloadFullBackup = useCallback(() => {
-    const json = handleBuildFullBackupJson();
-    const blob = new Blob([json], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `gradly-full-backup-${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-    showToast('success', 'Full workspace backup downloaded.');
-  }, [handleBuildFullBackupJson, showToast]);
 
   const handleLogRevisionReview = async (
     item: RevisionItemRecord,
