@@ -1,12 +1,17 @@
 import { useMemo } from 'react';
 import {
   BookOpen,
+  Calendar,
+  Check,
+  CheckSquare,
   FileText,
   FolderOpen,
+  GraduationCap,
   PenTool,
   Play,
   Plus,
   Sparkles,
+  Timer,
 } from 'lucide-react';
 import {
   type Chapter,
@@ -17,6 +22,12 @@ import {
 } from '../types/kmax';
 import type { StudioNoteRecord } from '../types/notesStudio';
 import { getGroundingLabel, type AssistantThreadRecord } from '../types/assistant';
+import type {
+  ScheduleEventRecord,
+  StudySessionRecord,
+  StudyTaskRecord,
+} from '../types/planning';
+import { formatShortDate } from '../lib/planningMath';
 import {
   calculateChapterProgress,
   calculateResourceStats,
@@ -37,12 +48,16 @@ interface SubjectWorkspaceViewProps {
   resources: ResourceRecord[];
   studioNotes?: StudioNoteRecord[];
   assistantThreads?: AssistantThreadRecord[];
+  tasks?: StudyTaskRecord[];
+  scheduleEvents?: ScheduleEventRecord[];
+  studySessions?: StudySessionRecord[];
   activeTab: SubjectWorkspaceTab;
   onChangeTab: (tab: SubjectWorkspaceTab) => void;
   onNavigateRoute: (page: AppPageId, query?: RouteQuery) => void;
   onBack: () => void;
   onOpenChapter: (chapter: Chapter) => void;
   onStartSession: (chapter: Chapter) => void;
+  onStartTaskSession?: (task: StudyTaskRecord) => void;
   onOpenQuickAddChapter: (subjectId: string) => void;
   onOpenAddResource: (defaults?: {
     subjectId?: string;
@@ -102,12 +117,16 @@ export function SubjectWorkspaceView({
   resources,
   studioNotes = [],
   assistantThreads = [],
+  tasks = [],
+  scheduleEvents = [],
+  studySessions = [],
   activeTab,
   onChangeTab,
   onNavigateRoute,
   onBack,
   onOpenChapter,
   onStartSession,
+  onStartTaskSession,
   onOpenQuickAddChapter,
   onOpenAddResource,
   onOpenResource,
@@ -163,6 +182,45 @@ export function SubjectWorkspaceView({
   const subjectThreads = useMemo(
     () => assistantThreads.filter((t) => !t.archived && t.subjectId === subject.id),
     [assistantThreads, subject.id]
+  );
+
+  const subjectTasks = useMemo(
+    () => tasks.filter((t) => !t.archived && t.subjectId === subject.id),
+    [tasks, subject.id]
+  );
+
+  const subjectOpenTasks = useMemo(
+    () => subjectTasks.filter((t) => t.status !== 'completed'),
+    [subjectTasks]
+  );
+
+  const subjectTests = useMemo(
+    () =>
+      scheduleEvents
+        .filter((e) => !e.archived && e.subjectId === subject.id && e.kind === 'test_exam')
+        .sort((a, b) => a.date.localeCompare(b.date)),
+    [scheduleEvents, subject.id]
+  );
+
+  const subjectSchedule = useMemo(
+    () =>
+      scheduleEvents
+        .filter((e) => !e.archived && e.subjectId === subject.id)
+        .sort((a, b) => a.date.localeCompare(b.date)),
+    [scheduleEvents, subject.id]
+  );
+
+  const subjectSessions = useMemo(
+    () =>
+      studySessions
+        .filter((s) => !s.archived && s.subjectId === subject.id)
+        .sort((a, b) => (b.endedAtIso || b.sessionDate).localeCompare(a.endedAtIso || a.sessionDate)),
+    [studySessions, subject.id]
+  );
+
+  const subjectSessionMinutes = useMemo(
+    () => subjectSessions.reduce((acc, s) => acc + s.durationMinutes, 0),
+    [subjectSessions]
   );
 
   return (
@@ -434,6 +492,127 @@ export function SubjectWorkspaceView({
               </ul>
             )}
           </section>
+
+          {/* Subject Tasks, Schedule & Focus Sessions */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+            <section className="bg-[#FCF9F4] dark:bg-[#191815] border border-[#DDD4C3] dark:border-[#2F2C27] rounded-2xl p-5 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="font-display text-[17px] font-bold flex items-center gap-2">
+                  <CheckSquare className="w-4 h-4 text-[#FF6A00]" />
+                  Open Tasks ({subjectOpenTasks.length})
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => onNavigateRoute('tasks', { subject: subject.id })}
+                  className="text-[13px] font-semibold text-[#FF6A00] hover:underline"
+                >
+                  Open Tasks
+                </button>
+              </div>
+              {subjectOpenTasks.length === 0 ? (
+                <p className="text-[13px] text-[#665F54] dark:text-[#A9A193]">
+                  No open tasks linked to {subject.name}.
+                </p>
+              ) : (
+                <ul className="divide-y divide-[#DDD4C3]/70 dark:divide-[#2F2C27]">
+                  {subjectOpenTasks.slice(0, 5).map((tk) => (
+                    <li key={tk.id} className="py-2 flex items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => onNavigateRoute('tasks', { subject: subject.id, taskId: tk.id })}
+                        className="min-w-0 flex-1 text-left hover:text-[#FF6A00]"
+                      >
+                        <p className="text-[14px] font-medium truncate">{tk.title}</p>
+                        <p className="text-[12px] text-[#665F54] dark:text-[#A9A193]">
+                          {tk.priority}
+                          {tk.dueDate ? ` · Due ${formatShortDate(tk.dueDate)}` : ''}
+                        </p>
+                      </button>
+                      {onStartTaskSession && (
+                        <button
+                          type="button"
+                          onClick={() => onStartTaskSession(tk)}
+                          aria-label={`Start focus timer for ${tk.title}`}
+                          className="p-1.5 rounded-lg text-[#FF6A00] hover:bg-[#FF6A00]/15 shrink-0"
+                        >
+                          <Play className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+
+            <section className="bg-[#FCF9F4] dark:bg-[#191815] border border-[#DDD4C3] dark:border-[#2F2C27] rounded-2xl p-5 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="font-display text-[17px] font-bold flex items-center gap-2">
+                  <Timer className="w-4 h-4 text-[#FF6A00]" />
+                  Schedule &amp; Study Sessions
+                </h2>
+                <div className="flex items-center gap-3 text-[13px] font-semibold">
+                  <button
+                    type="button"
+                    onClick={() => onNavigateRoute('calendar', { subject: subject.id })}
+                    className="text-[#FF6A00] hover:underline"
+                  >
+                    Calendar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onNavigateRoute('sessions', { subject: subject.id })}
+                    className="text-[#FF6A00] hover:underline"
+                  >
+                    Timer ({formatMinutes(subjectSessionMinutes || totalMinutes)})
+                  </button>
+                </div>
+              </div>
+              {subjectSchedule.length === 0 && subjectSessions.length === 0 ? (
+                <p className="text-[13px] text-[#665F54] dark:text-[#A9A193]">
+                  Schedule timetable blocks, tests, or log Pomodoro focus sessions for {subject.name}.
+                </p>
+              ) : (
+                <ul className="divide-y divide-[#DDD4C3]/70 dark:divide-[#2F2C27]">
+                  {subjectSchedule.slice(0, 3).map((ev) => (
+                    <li key={ev.id} className="py-2 flex items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onNavigateRoute('calendar', {
+                            subject: subject.id,
+                            date: ev.date,
+                            eventId: ev.id,
+                          })
+                        }
+                        className="min-w-0 flex-1 text-left hover:text-[#FF6A00]"
+                      >
+                        <p className="text-[14px] font-medium truncate">{ev.title}</p>
+                        <p className="text-[12px] text-[#665F54] dark:text-[#A9A193]">
+                          {formatShortDate(ev.date)} {ev.startTime ? `· ${ev.startTime}` : ''}
+                        </p>
+                      </button>
+                    </li>
+                  ))}
+                  {subjectSessions.slice(0, 2).map((sess) => (
+                    <li key={sess.id} className="py-2 flex items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => onNavigateRoute('sessions', { subject: subject.id })}
+                        className="min-w-0 flex-1 text-left hover:text-[#FF6A00]"
+                      >
+                        <p className="text-[14px] font-medium truncate">
+                          {sess.durationMinutes}m {sess.mode} session
+                        </p>
+                        <p className="text-[12px] text-[#665F54] dark:text-[#A9A193]">
+                          {formatShortDate(sess.sessionDate)}
+                        </p>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          </div>
         </div>
       )}
 
@@ -673,29 +852,141 @@ export function SubjectWorkspaceView({
         </div>
       )}
 
-      {/* Tab 7: Tests & Marks (honest placeholder) */}
+      {/* Tab 7: Tests & Marks (connected to Calendar Tests & Test Prep tasks) */}
       {activeTab === 'tests' && (
-        <div className="bg-[#FCF9F4] dark:bg-[#191815] border border-[#DDD4C3] dark:border-[#2F2C27] rounded-2xl p-10 text-center space-y-2">
-          <h2 className="font-display text-[20px] font-semibold">Tests &amp; Marks</h2>
-          <p className="text-[14px] text-[#665F54] dark:text-[#A9A193] max-w-md mx-auto">
-            Formal score tracking connects in Stage 4 (Assessment). Meanwhile, you can store past papers inside Resources or get AI feedback on practice answers.
-          </p>
-          <div className="flex flex-wrap justify-center gap-2 mt-2">
-            <button
-              type="button"
-              onClick={() => onNavigateRoute('ai', { subject: subject.id, mode: 'answer_review' })}
-              className="px-4 py-2 text-[14px] font-semibold bg-[#FF6A00] text-[#292723] rounded-xl"
-            >
-              Review Practice Answer
-            </button>
-            <button
-              type="button"
-              onClick={() => onChangeTab('resources')}
-              className="px-4 py-2 text-[14px] font-semibold border border-[#DDD4C3] dark:border-[#2F2C27] rounded-xl"
-            >
-              Go to Resources
-            </button>
+        <div className="space-y-5">
+          <div className="bg-[#FCF9F4] dark:bg-[#191815] border border-[#DDD4C3] dark:border-[#2F2C27] rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h2 className="font-display text-[19px] font-semibold flex items-center gap-2">
+                <GraduationCap className="w-5 h-5 text-[#FF6A00]" />
+                Tests &amp; Marks for {subject.name} ({subjectTests.length})
+              </h2>
+              <p className="text-[13px] text-[#665F54] dark:text-[#A9A193] mt-0.5">
+                Scheduled exams, syllabus scopes, recorded test scores, and test-prep tasks.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => onNavigateRoute('calendar', { subject: subject.id })}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-[13px] font-semibold bg-[#FF6A00] text-[#292723] rounded-xl"
+              >
+                <Calendar className="w-3.5 h-3.5" />
+                Schedule Test
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigateRoute('tasks', { subject: subject.id })}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-[13px] font-semibold border border-[#DDD4C3] dark:border-[#2F2C27] hover:border-[#FF6A00] rounded-xl"
+              >
+                <CheckSquare className="w-3.5 h-3.5 text-[#FF6A00]" />
+                Add Test Prep Task
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigateRoute('ai', { subject: subject.id, mode: 'answer_review' })}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-[13px] font-semibold border border-[#DDD4C3] dark:border-[#2F2C27] hover:border-[#FF6A00] rounded-xl"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-[#FF6A00]" />
+                Review Answer
+              </button>
+            </div>
           </div>
+
+          {subjectTests.length === 0 ? (
+            <div className="bg-[#FCF9F4] dark:bg-[#191815] border border-[#DDD4C3] dark:border-[#2F2C27] rounded-2xl p-8 text-center space-y-2">
+              <p className="text-[14px] text-[#665F54] dark:text-[#A9A193]">
+                No tests or exams scheduled for {subject.name} yet.
+              </p>
+              <button
+                type="button"
+                onClick={() => onNavigateRoute('calendar', { subject: subject.id })}
+                className="px-4 py-2 text-[13px] font-semibold bg-[#FF6A00] text-[#292723] rounded-xl"
+              >
+                Schedule First Test in Calendar
+              </button>
+            </div>
+          ) : (
+            <div className="bg-[#FCF9F4] dark:bg-[#191815] border border-[#DDD4C3] dark:border-[#2F2C27] rounded-2xl divide-y divide-[#DDD4C3]/70 dark:divide-[#2F2C27]">
+              {subjectTests.map((ev) => (
+                <div key={ev.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onNavigateRoute('calendar', {
+                            subject: subject.id,
+                            date: ev.date,
+                            eventId: ev.id,
+                          })
+                        }
+                        className="font-semibold text-[15px] hover:text-[#FF6A00] text-left"
+                      >
+                        {ev.title}
+                      </button>
+                      <span className="px-2 py-0.5 rounded text-[11px] font-semibold bg-[#EAE2D3] dark:bg-[#24221E] capitalize">
+                        {ev.status}
+                      </span>
+                    </div>
+                    <p className="text-[13px] text-[#665F54] dark:text-[#A9A193] mt-0.5">
+                      {formatShortDate(ev.date)}
+                      {ev.startTime ? ` · ${ev.startTime}` : ''}
+                      {ev.syllabusScope ? ` · Syllabus: ${ev.syllabusScope}` : ''}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-3 shrink-0">
+                    {ev.scoreObtained !== null && ev.scoreMax ? (
+                      <span className="font-display text-[17px] font-bold text-[#FF6A00] tabular-nums">
+                        {ev.scoreObtained} / {ev.scoreMax} (
+                        {Math.round((ev.scoreObtained / ev.scoreMax) * 100)}%)
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onNavigateRoute('calendar', {
+                            subject: subject.id,
+                            date: ev.date,
+                            eventId: ev.id,
+                          })
+                        }
+                        className="text-[12px] font-semibold text-[#FF6A00] hover:underline"
+                      >
+                        Add score / edit
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {subjectTasks.filter((t) => t.category === 'test_prep').length > 0 && (
+            <div className="bg-[#FCF9F4] dark:bg-[#191815] border border-[#DDD4C3] dark:border-[#2F2C27] rounded-2xl p-5 space-y-2">
+              <h3 className="font-display text-[16px] font-bold">Test Prep Tasks</h3>
+              <ul className="divide-y divide-[#DDD4C3]/70 dark:divide-[#2F2C27]">
+                {subjectTasks
+                  .filter((t) => t.category === 'test_prep')
+                  .map((t) => (
+                    <li key={t.id} className="py-2 flex items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => onNavigateRoute('tasks', { subject: subject.id, taskId: t.id })}
+                        className={`text-left font-medium hover:text-[#FF6A00] ${
+                          t.status === 'completed' ? 'line-through opacity-60' : ''
+                        }`}
+                      >
+                        {t.title}
+                      </button>
+                      <span className="text-[12px] text-[#665F54] dark:text-[#A9A193] tabular-nums">
+                        {t.dueDate ? formatShortDate(t.dueDate) : t.status}
+                      </span>
+                    </li>
+                  ))}
+              </ul>
+            </div>
+          )}
         </div>
       )}
 
@@ -766,7 +1057,7 @@ export function SubjectWorkspaceView({
 
       {/* Tab 8: Analytics (real live counts) */}
       {activeTab === 'analytics' && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <div className="bg-[#FCF9F4] dark:bg-[#191815] border border-[#DDD4C3] dark:border-[#2F2C27] rounded-2xl p-5">
             <p className="text-[13px] text-[#665F54] dark:text-[#A9A193]">Status Breakdown</p>
             <dl className="mt-3 space-y-1.5 text-[14px] tabular-nums">
@@ -794,7 +1085,16 @@ export function SubjectWorkspaceView({
               <div className="flex justify-between"><dt>Reviewed</dt><dd className="font-bold">{resStats.reviewedCount}</dd></div>
               <div className="flex justify-between"><dt>Printed</dt><dd className="font-bold">{resStats.printedCount}</dd></div>
               <div className="flex justify-between"><dt>Chapters linked</dt><dd className="font-bold">{resStats.linkedChaptersCount}</dd></div>
-              <div className="flex justify-between"><dt>Time logged</dt><dd className="font-bold">{formatMinutes(totalMinutes)}</dd></div>
+              <div className="flex justify-between"><dt>Chapter time</dt><dd className="font-bold">{formatMinutes(totalMinutes)}</dd></div>
+            </dl>
+          </div>
+          <div className="bg-[#FCF9F4] dark:bg-[#191815] border border-[#DDD4C3] dark:border-[#2F2C27] rounded-2xl p-5">
+            <p className="text-[13px] text-[#665F54] dark:text-[#A9A193]">Planning &amp; Sessions</p>
+            <dl className="mt-3 space-y-1.5 text-[14px] tabular-nums">
+              <div className="flex justify-between"><dt>Tasks completed</dt><dd className="font-bold">{subjectTasks.filter((t) => t.status === 'completed').length}/{subjectTasks.length}</dd></div>
+              <div className="flex justify-between"><dt>Scheduled tests</dt><dd className="font-bold">{subjectTests.length}</dd></div>
+              <div className="flex justify-between"><dt>Focus sessions</dt><dd className="font-bold">{subjectSessions.length}</dd></div>
+              <div className="flex justify-between"><dt>Session minutes</dt><dd className="font-bold">{formatMinutes(subjectSessionMinutes)}</dd></div>
             </dl>
           </div>
         </div>

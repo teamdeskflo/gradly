@@ -70,6 +70,8 @@ interface AppShellProps {
   breadcrumbLabel?: string;
   studioJobState?: 'idle' | 'running' | 'ready';
   onOpenReadyNotesDraft?: () => void;
+  fullBleed?: boolean;
+  hasActiveTimer?: boolean;
   children: React.ReactNode;
 }
 
@@ -92,6 +94,8 @@ export function AppShell({
   breadcrumbLabel,
   studioJobState = 'idle',
   onOpenReadyNotesDraft,
+  fullBleed = false,
+  hasActiveTimer = false,
   children,
 }: AppShellProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -423,10 +427,16 @@ export function AppShell({
   );
 
   return (
-    <div className="min-h-screen flex bg-[#F5F0E6] dark:bg-[#10100E] text-[#292723] dark:text-[#F5F0E6]">
+    <div
+      className={`${
+        fullBleed ? 'h-[100dvh] overflow-hidden' : 'min-h-screen'
+      } flex bg-[#F5F0E6] dark:bg-[#10100E] text-[#292723] dark:text-[#F5F0E6]`}
+    >
       {/* Desktop Sidebar */}
       <aside
-        className={`hidden lg:block shrink-0 border-r border-[#DDD4C3] dark:border-[#2F2C27] sticky top-0 h-screen transition-[width] duration-200 ${
+        className={`hidden lg:block shrink-0 border-r border-[#DDD4C3] dark:border-[#2F2C27] sticky top-0 ${
+          fullBleed ? 'h-full' : 'h-screen'
+        } transition-[width] duration-200 ${
           sidebarCollapsed ? 'w-[68px]' : 'w-[256px]'
         }`}
       >
@@ -448,8 +458,12 @@ export function AppShell({
       )}
 
       {/* Main Column */}
-      <div className="flex-1 min-w-0 flex flex-col">
-        <header className="sticky top-0 z-30 h-16 px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4 bg-[#F5F0E6]/95 dark:bg-[#10100E]/95 backdrop-blur border-b border-[#DDD4C3] dark:border-[#2F2C27]">
+      <div className={`flex-1 min-w-0 flex flex-col ${fullBleed ? 'min-h-0 overflow-hidden' : ''}`}>
+        <header
+          className={`${
+            fullBleed ? 'shrink-0' : 'sticky top-0'
+          } z-30 h-16 px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4 bg-[#F5F0E6]/95 dark:bg-[#10100E]/95 backdrop-blur border-b border-[#DDD4C3] dark:border-[#2F2C27]`}
+        >
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
@@ -538,7 +552,13 @@ export function AppShell({
           </div>
         </header>
 
-        <main className="flex-1 px-4 sm:px-6 lg:px-8 py-6 sm:py-8 max-w-[1360px] w-full mx-auto">
+        <main
+          className={
+            fullBleed
+              ? 'flex-1 min-h-0 overflow-hidden w-full flex flex-col'
+              : `flex-1 px-4 sm:px-6 lg:px-8 py-6 sm:py-8 ${hasActiveTimer ? 'pb-28' : ''} max-w-[1360px] w-full mx-auto`
+          }
+        >
           {children}
         </main>
       </div>

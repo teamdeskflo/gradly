@@ -1,5 +1,17 @@
 import { useMemo } from 'react';
-import { ArrowRight, ArrowUpRight, BookOpen, PenTool, Play, Plus, Sparkles } from 'lucide-react';
+import {
+  ArrowRight,
+  ArrowUpRight,
+  BookOpen,
+  Calendar,
+  Check,
+  CheckSquare,
+  PenTool,
+  Play,
+  Plus,
+  Sparkles,
+  Timer,
+} from 'lucide-react';
 import {
   type ActivityEvent,
   type Chapter,
@@ -9,10 +21,23 @@ import {
 } from '../types/kmax';
 import type { StudioNoteRecord } from '../types/notesStudio';
 import { getGroundingLabel, type AssistantThreadRecord } from '../types/assistant';
+import type {
+  ScheduleEventRecord,
+  StudySessionRecord,
+  StudyTaskRecord,
+} from '../types/planning';
+import {
+  addDaysToDateKey,
+  expandCalendarItemsForRange,
+  formatShortDate,
+  getLocalDateKey,
+  getUnfinishedTasksForReview,
+} from '../lib/planningMath';
 import {
   calculateChapterProgress,
   calculateResourceStats,
   calculateWorkspaceStats,
+  formatMinutes,
   getDaysUntilDate,
   getNotesAvailability,
 } from '../lib/calculations';
@@ -27,12 +52,26 @@ interface HomeDashboardProps {
   resources?: ResourceRecord[];
   studioNotes?: StudioNoteRecord[];
   assistantThreads?: AssistantThreadRecord[];
+  tasks?: StudyTaskRecord[];
+  scheduleEvents?: ScheduleEventRecord[];
+  studySessions?: StudySessionRecord[];
   activities: ActivityEvent[];
   onOpenPanel: (panel: MetricPanelId) => void;
   onNavigateRoute: (page: AppPageId, query?: RouteQuery) => void;
-  onOpenQuickAdd: (tab?: 'chapter' | 'subject', subjectId?: string) => void;
+  onOpenQuickAdd: (tab?: 'chapter' | 'subject' | 'task', subjectId?: string) => void;
   onOpenChapter: (chapter: Chapter) => void;
   onStartSession: (chapter: Chapter) => void;
+  onToggleTaskComplete?: (task: StudyTaskRecord) => Promise<void>;
+  onStartFocusTimer?: (params: {
+    mode: 'pomodoro' | 'stopwatch';
+    presetLabel: string;
+    focusMinutes: number;
+    breakMinutes: number;
+    subjectId?: string;
+    chapterId?: string;
+    taskId?: string;
+    title?: string;
+  }) => void;
 }
 
 export function HomeDashboard({
@@ -43,13 +82,19 @@ export function HomeDashboard({
   resources = [],
   studioNotes = [],
   assistantThreads = [],
+  tasks = [],
+  scheduleEvents = [],
+  studySessions = [],
   activities,
   onOpenPanel,
   onNavigateRoute,
   onOpenQuickAdd,
   onOpenChapter,
   onStartSession,
+  onToggleTaskComplete,
+  onStartFocusTimer,
 }: HomeDashboardProps) {
+  const todayKey = getLocalDateKey();
   const stats = useMemo(
     () => calculateWorkspaceStats(subjects, chapters),
     [subjects, chapters]
@@ -65,6 +110,7 @@ export function HomeDashboard({
   );
 
   const subjectMap = useMemo(() => new Map(subjects.map((s) => [s.id, s])), [subjects]);
+  const chapterMap = useMemo(() => new Map(chapters.map((c) => [c.id, c])), [chapters]);
 
   const recentlyOpened = useMemo(() => {
     return chapters
@@ -96,6 +142,57 @@ export function HomeDashboard({
       return c.status === 'Needs review' || (c.confidence > 0 && c.confidence <= 2);
     }).length;
   }, [chapters, subjectMap]);
+
+  const todaysAndOverdueTasks = useMemo(() => {
+    return tasks
+      .filter((t) => {
+        if (t.archived || t.status === 'completed') return false;
+        return (
+          t.plannedDate === todayKey ||
+          t.dueDate === todayKey ||
+          (t.dueDate && t.dueDate < todayKey) ||
+          (t.plannedDate && t.plannedDate < todayKey)
+        );
+      })
+      .sort((a, b) => {
+        const aD = a.plannedDate || a.dueDate || '9999-99-99';
+        const bD = b.plannedDate || b.dueDate || '9999-99-99';
+        return aD.localeCompare(bD) || a.order - b.order;
+      });
+  }, [tasks, todayKey]);
+
+  const unfinishedReviewCount = useMemo(
+    () => getUnfinishedTasksForReview(tasks, todayKey).length,
+    [tasks, todayKey]
+  );
+
+  const upcomingScheduleItems = useMemo(() => {
+    const endKey = addDaysToDateKey(todayKey, 14);
+    return expandCalendarItemsForRange({
+      events: scheduleEvents,
+      chapters,
+      tasks,
+      workspace,
+      startDateKey: todayKey,
+      endDateKey: endKey,
+    })
+      .filter((item) => item.status !== 'completed')
+      .slice(0, 6);
+  }, [scheduleEvents, chapters, tasks, workspace, todayKey]);
+
+  const sessionSummary = useMemo(() => {
+    const weekStart = addDaysToDateKey(todayKey, -6);
+    let todayMins = 0;
+    let weekMins = 0;
+    let count = 0;
+    for (const s of studySessions) {
+      if (s.archived) continue;
+      count += 1;
+      if (s.sessionDate === todayKey) todayMins += s.durationMinutes;
+      if (s.sessionDate >= weekStart && s.sessionDate <= todayKey) weekMins += s.durationMinutes;
+    }
+    return { todayMins, weekMins, count };
+  }, [studySessions, todayKey]);
 
   const daysUntilExam = getDaysUntilDate(workspace.examDate);
   const fullGreetingName = (workspace.studentName || userDisplayName || '').trim();
@@ -975,10 +1072,254 @@ export function HomeDashboard({
         )}
       </section>
 
+      {/* Tasks, Daily Planner, Timetable & Focus Sessions Hub */}
+      <section aria-label="Tasks, schedule and focus timer" className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+        <div className="xl:col-span-6 bg-[#FCF9F4] dark:bg-[#191815] border border-[#DDD4C3] dark:border-[#2F2C27] rounded-2xl p-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="font-display text-[20px] font-semibold leading-[1.3] tracking-[-0.015em] flex items-center gap-2">
+                <CheckSquare className="w-5 h-5 text-[#FF6A00]" />
+                Today&apos;s Tasks &amp; Planner
+              </h2>
+              <p className="text-[13px] text-[#665F54] dark:text-[#A9A193] mt-0.5 tabular-nums">
+                {todaysAndOverdueTasks.length} due or planned · {unfinishedReviewCount} in review queue
+              </p>
+            </div>
+            <div className="flex items-center gap-3 text-[13px] font-semibold">
+              <button
+                type="button"
+                onClick={() => onOpenQuickAdd('task')}
+                className="text-[#FF6A00] hover:underline"
+              >
+                + Task
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigateRoute('planner', { tab: 'review' })}
+                className="text-[#665F54] dark:text-[#A9A193] hover:text-[#FF6A00]"
+              >
+                Daily Review
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigateRoute('tasks')}
+                className="inline-flex items-center gap-1 text-[#FF6A00] hover:underline"
+              >
+                All Tasks <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+
+          {todaysAndOverdueTasks.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-[#DDD4C3] dark:border-[#2F2C27] px-4 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <p className="text-[13px] text-[#665F54] dark:text-[#A9A193]">
+                No pending tasks planned or due today. Add study tasks or plan your day.
+              </p>
+              <button
+                type="button"
+                onClick={() => onNavigateRoute('planner')}
+                className="px-3.5 py-1.5 text-[13px] font-semibold bg-[#FF6A00] text-[#292723] rounded-lg whitespace-nowrap shrink-0"
+              >
+                Open Planner
+              </button>
+            </div>
+          ) : (
+            <ul className="divide-y divide-[#DDD4C3]/70 dark:divide-[#2F2C27]">
+              {todaysAndOverdueTasks.slice(0, 6).map((tk) => {
+                const subj = tk.subjectId ? subjectMap.get(tk.subjectId) : undefined;
+                const ch = tk.chapterId ? chapterMap.get(tk.chapterId) : undefined;
+                const isOverdue =
+                  (tk.dueDate && tk.dueDate < todayKey) ||
+                  (!tk.dueDate && tk.plannedDate && tk.plannedDate < todayKey);
+                return (
+                  <li key={tk.id} className="py-2.5 flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                      {onToggleTaskComplete && (
+                        <button
+                          type="button"
+                          onClick={() => onToggleTaskComplete(tk)}
+                          aria-label={`Mark "${tk.title}" completed`}
+                          className="w-4 h-4 rounded border border-[#DDD4C3] dark:border-[#2F2C27] hover:border-[#FF6A00] flex items-center justify-center shrink-0"
+                        >
+                          {tk.status === 'completed' && <Check className="w-3 h-3" />}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => onNavigateRoute('tasks', { taskId: tk.id })}
+                        className="min-w-0 flex-1 text-left hover:text-[#FF6A00]"
+                      >
+                        <p className="text-[14px] font-semibold truncate">{tk.title}</p>
+                        <p className="text-[12px] text-[#665F54] dark:text-[#A9A193] truncate">
+                          {subj?.name ?? 'General'}
+                          {ch ? ` · ${ch.title}` : ''}
+                          {isOverdue ? ' · Overdue (needs review)' : ''}
+                        </p>
+                      </button>
+                    </div>
+                    {onStartFocusTimer && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onStartFocusTimer({
+                            mode: 'pomodoro',
+                            presetLabel: '25/5',
+                            focusMinutes: 25,
+                            breakMinutes: 5,
+                            subjectId: tk.subjectId,
+                            chapterId: tk.chapterId,
+                            taskId: tk.id,
+                            title: tk.title,
+                          })
+                        }
+                        aria-label={`Start 25m Pomodoro for ${tk.title}`}
+                        className="p-1.5 rounded-lg text-[#FF6A00] hover:bg-[#FF6A00]/15 shrink-0"
+                      >
+                        <Play className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+
+        <div className="xl:col-span-6 space-y-5">
+          <section className="bg-[#FCF9F4] dark:bg-[#191815] border border-[#DDD4C3] dark:border-[#2F2C27] rounded-2xl p-6 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="font-display text-[20px] font-semibold leading-[1.3] tracking-[-0.015em] flex items-center gap-2">
+                <Calendar className="w-5 h-5 text-[#FF6A00]" />
+                Upcoming Schedule &amp; Tests
+              </h2>
+              <div className="flex items-center gap-3 text-[13px] font-semibold">
+                <button
+                  type="button"
+                  onClick={() => onNavigateRoute('timetable')}
+                  className="text-[#665F54] dark:text-[#A9A193] hover:text-[#FF6A00]"
+                >
+                  Timetable
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onNavigateRoute('calendar')}
+                  className="inline-flex items-center gap-1 text-[#FF6A00] hover:underline"
+                >
+                  Calendar <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+
+            {upcomingScheduleItems.length === 0 ? (
+              <p className="text-[13px] text-[#665F54] dark:text-[#A9A193] py-2">
+                No timetable blocks, chapter deadlines, or tests in the next 14 days.
+              </p>
+            ) : (
+              <ul className="divide-y divide-[#DDD4C3]/70 dark:divide-[#2F2C27]">
+                {upcomingScheduleItems.map((item) => {
+                  const subj = item.subjectId ? subjectMap.get(item.subjectId) : undefined;
+                  return (
+                    <li key={item.key} className="py-2 flex items-center justify-between gap-3">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onNavigateRoute('calendar', {
+                            date: item.date,
+                            eventId: item.eventId,
+                          })
+                        }
+                        className="min-w-0 flex-1 text-left hover:text-[#FF6A00]"
+                      >
+                        <p className="text-[14px] font-semibold truncate">{item.title}</p>
+                        <p className="text-[12px] text-[#665F54] dark:text-[#A9A193]">
+                          {formatShortDate(item.date)}
+                          {item.startTime ? ` · ${item.startTime}` : ''}
+                          {subj ? ` · ${subj.name}` : ''}
+                        </p>
+                      </button>
+                      <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-[#EAE2D3] dark:bg-[#24221E] shrink-0">
+                        {item.kind === 'test_exam'
+                          ? 'Test'
+                          : item.kind === 'deadline'
+                          ? 'Deadline'
+                          : 'Block'}
+                      </span>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </section>
+
+          <section className="bg-[#FCF9F4] dark:bg-[#191815] border border-[#DDD4C3] dark:border-[#2F2C27] rounded-2xl p-6 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="font-display text-[18px] font-semibold flex items-center gap-2">
+                  <Timer className="w-5 h-5 text-[#FF6A00]" />
+                  Focus Timer &amp; Study Sessions
+                </h2>
+                <p className="text-[13px] text-[#665F54] dark:text-[#A9A193] tabular-nums">
+                  Today: {formatMinutes(sessionSummary.todayMins)} · 7 days:{' '}
+                  {formatMinutes(sessionSummary.weekMins)} · {sessionSummary.count} logged
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigateRoute('sessions')}
+                className="inline-flex items-center gap-1 text-[13px] font-semibold text-[#FF6A00] hover:underline"
+              >
+                Open Sessions <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+            {onStartFocusTimer && (
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    onStartFocusTimer({
+                      mode: 'pomodoro',
+                      presetLabel: '25/5',
+                      focusMinutes: 25,
+                      breakMinutes: 5,
+                      title: '25m Focus Sprint',
+                    })
+                  }
+                  className="px-3 py-1.5 text-[12px] font-semibold bg-[#FF6A00] text-[#292723] rounded-lg"
+                >
+                  Start 25/5 Pomodoro
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onStartFocusTimer({
+                      mode: 'pomodoro',
+                      presetLabel: '50/10',
+                      focusMinutes: 50,
+                      breakMinutes: 10,
+                      title: '50m Deep Work',
+                    })
+                  }
+                  className="px-3 py-1.5 text-[12px] font-semibold border border-[#DDD4C3] dark:border-[#2F2C27] hover:border-[#FF6A00] rounded-lg"
+                >
+                  Start 50/10 Deep Work
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onNavigateRoute('sessions')}
+                  className="px-3 py-1.5 text-[12px] font-semibold border border-[#DDD4C3] dark:border-[#2F2C27] hover:border-[#FF6A00] rounded-lg"
+                >
+                  Manual Log &amp; History
+                </button>
+              </div>
+            )}
+          </section>
+        </div>
+      </section>
+
       <section className="bg-[#FCF9F4] dark:bg-[#191815] border border-[#DDD4C3] dark:border-[#2F2C27] rounded-2xl px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <p className="text-[13px] text-[#665F54] dark:text-[#A9A193] leading-relaxed">
           <span className="font-semibold text-[#292723] dark:text-[#F5F0E6]">Gradly Active Modules:</span>{' '}
-          Workspaces, Subjects &amp; Subject Workspaces (8 tabs), Syllabus &amp; Chapters with 14-item checklists and CSV import, Notes Studio (A4 templates, rich editor, Assamese &amp; math PDF/DOCX export, Gemini &amp; OpenAI), AI Study Assistant (9 study modes with source grounding &amp; saved chats), and Notes Library &amp; Resources.
+          Workspaces, Subjects &amp; Subject Workspaces (8 tabs), Syllabus &amp; Chapters with 14-item checklists and CSV import, Notes Studio (A4 templates, rich editor, Assamese &amp; math PDF/DOCX export, Gemini &amp; OpenAI), AI Study Assistant, Tasks &amp; Daily Planner with explicit Daily Review, Timetable &amp; Calendar, Focus Timer &amp; Study Sessions, and Notes Library &amp; Resources.
         </p>
         <button
           type="button"

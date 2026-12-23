@@ -76,7 +76,6 @@ import {
   ensureUserProfile,
   getOrInitUserSettings,
   importChaptersFromCsv,
-  logStudySession,
   swapChapterOrders,
   swapSectionOrders,
   swapSubjectOrders,
@@ -98,6 +97,41 @@ import {
   type SubjectInput,
   type WorkspaceSetupInput,
 } from './lib/firestoreService';
+import type {
+  DailyEnergyMood,
+  DailyReviewDecision,
+  DailyReviewRecord,
+  PersistedFocusTimer,
+  ScheduleEventRecord,
+  StudySessionRecord,
+  StudyTaskRecord,
+} from './types/planning';
+import {
+  computeTimerElapsedMs,
+  getLocalDateKey,
+  pauseFocusTimer,
+  resumeFocusTimer,
+} from './lib/planningMath';
+import {
+  bulkDeleteStudyTasks,
+  bulkUpdateStudyTasks,
+  createScheduleEvent,
+  createStudySession,
+  createStudyTask,
+  deleteScheduleEvent,
+  deleteStudySession,
+  deleteStudyTask,
+  loadLocalPlanningCache,
+  loadPersistedTimer,
+  saveDailyReview,
+  savePersistedTimer,
+  updateScheduleEvent,
+  updateStudySession,
+  updateStudyTask,
+  type CreateScheduleEventInput,
+  type CreateStudySessionInput,
+  type CreateStudyTaskInput,
+} from './lib/planningService';
 import type {
   GenerationStepKey,
   StudioGenerationJob,
@@ -165,6 +199,7 @@ import { ActivityView } from './components/ActivityView';
 import { AppShell, type SaveStatus } from './components/AppShell';
 import { AssistantView } from './components/AssistantView';
 import { AuthGate } from './components/AuthGate';
+import { CalendarTimetableView } from './components/CalendarTimetableView';
 import { ChapterDetailDrawer } from './components/ChapterDetailDrawer';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { GlobalSearchModal } from './components/GlobalSearchModal';
@@ -179,10 +214,12 @@ import { ResourceDetailDrawer } from './components/ResourceDetailDrawer';
 import { ResourceFormModal } from './components/ResourceFormModal';
 import { SettingsView } from './components/SettingsView';
 import { StagePlaceholderView } from './components/StagePlaceholderView';
-import { type ActiveStudySession, StudySessionBar } from './components/StudySessionBar';
+import { StudySessionBar } from './components/StudySessionBar';
+import { StudySessionsView } from './components/StudySessionsView';
 import { SubjectsView } from './components/SubjectsView';
 import { SubjectWorkspaceView } from './components/SubjectWorkspaceView';
 import { SyllabusView } from './components/SyllabusView';
+import { TasksPlannerView } from './components/TasksPlannerView';
 import { Toast, type ToastMessage } from './components/Toast';
 import { WorkspaceSetup } from './components/WorkspaceSetup';
 
@@ -266,6 +303,14 @@ function getParentRoute(route: AppRoute): AppRoute {
         return { page: 'subjects', query: {} };
       }
       return { page: 'home', query: {} };
+    case 'tasks':
+    case 'planner':
+    case 'timetable':
+    case 'calendar':
+    case 'sessions':
+      return route.query.subject
+        ? { page: 'subjectWorkspace', query: { subject: route.query.subject, tab: 'overview' } }
+        : { page: 'home', query: {} };
     default:
       return { page: 'home', query: {} };
   }
@@ -315,6 +360,11 @@ function GradlyApp() {
   const [aiStatus, setAiStatus] = useState<AiProviderStatusResponse | null>(null);
   const [assistantThreads, setAssistantThreads] = useState<AssistantThreadRecord[]>([]);
   const [assistantRulesMissing, setAssistantRulesMissing] = useState(false);
+  const [tasks, setTasks] = useState<StudyTaskRecord[]>([]);
+  const [dailyReviews, setDailyReviews] = useState<DailyReviewRecord[]>([]);
+  const [scheduleEvents, setScheduleEvents] = useState<ScheduleEventRecord[]>([]);
+  const [studySessions, setStudySessions] = useState<StudySessionRecord[]>([]);
+  const [planningRulesBlocked, setPlanningRulesBlocked] = useState(false);
   const [activities, setActivities] = useState<ActivityEvent[]>([]);
 
   const jobAbortCtrlsRef = useRef<Map<string, AbortController>>(new Map());
@@ -344,11 +394,11 @@ function GradlyApp() {
   const [openChapterId, setOpenChapterId] = useState<string | null>(null);
   const [openResourceId, setOpenResourceId] = useState<string | null>(null);
   const [activePanel, setActivePanel] = useState<MetricPanelId | null>(null);
-  const [studySession, setStudySession] = useState<ActiveStudySession | null>(null);
+  const [activeTimer, setActiveTimer] = useState<PersistedFocusTimer | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [quickAddState, setQuickAddState] = useState<{
     open: boolean;
-    tab: 'chapter' | 'subject';
+    tab: 'chapter' | 'subject' | 'task';
     subjectId?: string;
   }>({ open: false, tab: 'chapter' });
   const [resourceFormState, setResourceFormState] = useState<{
@@ -593,11 +643,16 @@ function GradlyApp() {
         setAiStatus(null);
         setAssistantThreads([]);
         setAssistantRulesMissing(false);
+        setTasks([]);
+        setDailyReviews([]);
+        setScheduleEvents([]);
+        setStudySessions([]);
+        setPlanningRulesBlocked(false);
         setActivities([]);
         setOpenChapterId(null);
         setOpenResourceId(null);
         setActivePanel(null);
-        setStudySession(null);
+        setActiveTimer(null);
         return;
       }
 
@@ -660,9 +715,17 @@ function GradlyApp() {
       jobAbortCtrlsRef.current.forEach((ctrl) => ctrl.abort());
       jobAbortCtrlsRef.current.clear();
       activeRunIdsRef.current.clear();
+      setTasks([]);
+      setDailyReviews([]);
+      setScheduleEvents([]);
+      setStudySessions([]);
+      setPlanningRulesBlocked(false);
+      setActiveTimer(null);
       setActivities([]);
       return;
     }
+
+    setActiveTimer(loadPersistedTimer(uid, wsId));
 
     const unsubSubjects = onSnapshot(
       query(
@@ -854,6 +917,98 @@ function GradlyApp() {
       }
     );
 
+    const unsubStudyTasks = onSnapshot(
+      query(
+        collection(db, 'studyTasks'),
+        where('ownerId', '==', uid),
+        where('workspaceId', '==', wsId),
+        limit(500)
+      ),
+      (snap) => {
+        setTasks(
+          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<StudyTaskRecord, 'id'>) }))
+        );
+      },
+      (err) => {
+        const code = extractFirebaseErrorCode(err);
+        if (code === 'permission-denied') {
+          setPlanningRulesBlocked(true);
+          setTasks(loadLocalPlanningCache(uid, wsId).tasks);
+          return;
+        }
+        reportListenerError(err, 'studyTasks');
+      }
+    );
+
+    const unsubDailyReviews = onSnapshot(
+      query(
+        collection(db, 'dailyReviews'),
+        where('ownerId', '==', uid),
+        where('workspaceId', '==', wsId),
+        limit(200)
+      ),
+      (snap) => {
+        setDailyReviews(
+          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<DailyReviewRecord, 'id'>) }))
+        );
+      },
+      (err) => {
+        const code = extractFirebaseErrorCode(err);
+        if (code === 'permission-denied') {
+          setPlanningRulesBlocked(true);
+          setDailyReviews(loadLocalPlanningCache(uid, wsId).dailyReviews);
+          return;
+        }
+        reportListenerError(err, 'dailyReviews');
+      }
+    );
+
+    const unsubScheduleEvents = onSnapshot(
+      query(
+        collection(db, 'scheduleEvents'),
+        where('ownerId', '==', uid),
+        where('workspaceId', '==', wsId),
+        limit(300)
+      ),
+      (snap) => {
+        setScheduleEvents(
+          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ScheduleEventRecord, 'id'>) }))
+        );
+      },
+      (err) => {
+        const code = extractFirebaseErrorCode(err);
+        if (code === 'permission-denied') {
+          setPlanningRulesBlocked(true);
+          setScheduleEvents(loadLocalPlanningCache(uid, wsId).scheduleEvents);
+          return;
+        }
+        reportListenerError(err, 'scheduleEvents');
+      }
+    );
+
+    const unsubStudySessions = onSnapshot(
+      query(
+        collection(db, 'studySessions'),
+        where('ownerId', '==', uid),
+        where('workspaceId', '==', wsId),
+        limit(400)
+      ),
+      (snap) => {
+        setStudySessions(
+          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<StudySessionRecord, 'id'>) }))
+        );
+      },
+      (err) => {
+        const code = extractFirebaseErrorCode(err);
+        if (code === 'permission-denied') {
+          setPlanningRulesBlocked(true);
+          setStudySessions(loadLocalPlanningCache(uid, wsId).studySessions);
+          return;
+        }
+        reportListenerError(err, 'studySessions');
+      }
+    );
+
     const unsubActivity = onSnapshot(
       query(
         collection(db, 'activityEvents'),
@@ -895,6 +1050,10 @@ function GradlyApp() {
       unsubStudioVersions();
       unsubGenerationJobs();
       unsubAssistantThreads();
+      unsubStudyTasks();
+      unsubDailyReviews();
+      unsubScheduleEvents();
+      unsubStudySessions();
       unsubActivity();
     };
   }, [authReady, uid, wsId, reportListenerError]);
@@ -1681,7 +1840,7 @@ function GradlyApp() {
       setOpenChapterId(null);
       setOpenResourceId(null);
       setActivePanel(null);
-      setStudySession(null);
+      setActiveTimer(null);
     }, 'Switched workspace.');
   };
 
@@ -1699,7 +1858,7 @@ function GradlyApp() {
         setActiveWorkspaceId(remainingActive[0].id);
         setOpenChapterId(null);
         setActivePanel(null);
-        setStudySession(null);
+        setActiveTimer(null);
       }
     }, archived ? 'Workspace archived.' : 'Workspace restored.');
   };
@@ -1749,33 +1908,124 @@ function GradlyApp() {
     [navigateRoute]
   );
 
-  const handleStartSession = useCallback(
-    (ch: Chapter) => {
-      setStudySession({
-        chapterId: ch.id,
-        startedAt: Date.now(),
-        accumulatedMs: 0,
-        paused: false,
+  const setAndPersistTimer = useCallback(
+    (updater: PersistedFocusTimer | null | ((prev: PersistedFocusTimer | null) => PersistedFocusTimer | null)) => {
+      setActiveTimer((prev) => {
+        const next = typeof updater === 'function' ? updater(prev) : updater;
+        if (uid && wsId) {
+          savePersistedTimer(next, uid, wsId);
+        }
+        return next;
       });
-      touchChapterOpened(ch.id).catch(() => {});
-      showToast('success', `Started session: ${ch.title}`);
     },
-    [showToast]
+    [uid, wsId]
   );
 
-  const handleToggleSessionPause = useCallback(() => {
-    setStudySession((prev) => {
-      if (!prev) return null;
-      if (prev.paused) {
-        return { ...prev, paused: false, startedAt: Date.now() };
+  const startFocusTimer = useCallback(
+    (params: {
+      mode: 'stopwatch' | 'pomodoro';
+      presetLabel: string;
+      focusMinutes: number;
+      breakMinutes: number;
+      subjectId?: string;
+      chapterId?: string;
+      taskId?: string;
+      title?: string;
+    }) => {
+      if (!uid || !wsId) return;
+      const nowMs = Date.now();
+      const nextTimer: PersistedFocusTimer = {
+        id: `timer_${nowMs}`,
+        uid,
+        workspaceId: wsId,
+        mode: params.mode,
+        presetLabel: params.presetLabel || (params.mode === 'pomodoro' ? '25 / 5' : 'Stopwatch'),
+        focusMinutes: params.focusMinutes || 25,
+        breakMinutes: params.breakMinutes || 5,
+        phase: 'focus',
+        pomodoroCycle: 1,
+        subjectId: params.subjectId || '',
+        chapterId: params.chapterId || '',
+        taskId: params.taskId || '',
+        title: params.title || 'Focus Session',
+        startedAtIso: new Date(nowMs).toISOString(),
+        lastResumedAtMs: nowMs,
+        accumulatedActiveMs: 0,
+        totalPausedMs: 0,
+        pausedAtMs: null,
+        paused: false,
+        targetReachedNotified: false,
+      };
+      setAndPersistTimer(nextTimer);
+      if (params.chapterId) {
+        touchChapterOpened(params.chapterId).catch(() => {});
       }
+      showToast('success', `Started focus: ${nextTimer.title}`);
+    },
+    [uid, wsId, setAndPersistTimer, showToast]
+  );
+
+  const handleStartSession = useCallback(
+    (ch: Chapter) => {
+      startFocusTimer({
+        mode: 'stopwatch',
+        presetLabel: 'Stopwatch',
+        focusMinutes: 25,
+        breakMinutes: 5,
+        subjectId: ch.subjectId,
+        chapterId: ch.id,
+        title: ch.title,
+      });
+    },
+    [startFocusTimer]
+  );
+
+  const handleStartTaskSession = useCallback(
+    (tk: StudyTaskRecord) => {
+      startFocusTimer({
+        mode: 'pomodoro',
+        presetLabel: 'Classic 25 / 5',
+        focusMinutes: 25,
+        breakMinutes: 5,
+        subjectId: tk.subjectId,
+        chapterId: tk.chapterId,
+        taskId: tk.id,
+        title: tk.title,
+      });
+    },
+    [startFocusTimer]
+  );
+
+  const handleToggleTimerPause = useCallback(() => {
+    setAndPersistTimer((prev) => {
+      if (!prev) return null;
+      return prev.paused ? resumeFocusTimer(prev) : pauseFocusTimer(prev);
+    });
+  }, [setAndPersistTimer]);
+
+  const handleSwitchTimerPhase = useCallback(() => {
+    setAndPersistTimer((prev) => {
+      if (!prev) return null;
+      const nowMs = Date.now();
+      const nextPhase = prev.phase === 'focus' ? 'break' : 'focus';
       return {
         ...prev,
-        paused: true,
-        accumulatedMs: prev.accumulatedMs + Math.max(0, Date.now() - prev.startedAt),
+        phase: nextPhase,
+        pomodoroCycle: nextPhase === 'focus' ? prev.pomodoroCycle + 1 : prev.pomodoroCycle,
+        startedAtIso: new Date(nowMs).toISOString(),
+        lastResumedAtMs: nowMs,
+        accumulatedActiveMs: 0,
+        totalPausedMs: 0,
+        pausedAtMs: null,
+        paused: false,
+        targetReachedNotified: false,
       };
     });
-  }, []);
+  }, [setAndPersistTimer]);
+
+  const handleDiscardTimer = useCallback(() => {
+    setAndPersistTimer(null);
+  }, [setAndPersistTimer]);
 
   const subjectMap = useMemo(() => new Map(subjects.map((s) => [s.id, s])), [subjects]);
 
@@ -1816,14 +2066,19 @@ function GradlyApp() {
   );
 
   const sessionChapter = useMemo(
-    () => (studySession ? chapters.find((c) => c.id === studySession.chapterId) ?? null : null),
-    [studySession, chapters]
+    () => (activeTimer?.chapterId ? chapters.find((c) => c.id === activeTimer.chapterId) ?? null : null),
+    [activeTimer, chapters]
   );
 
-  const sessionSubject = useMemo(
-    () => (sessionChapter ? subjectMap.get(sessionChapter.subjectId) : undefined),
-    [sessionChapter, subjectMap]
+  const sessionTask = useMemo(
+    () => (activeTimer?.taskId ? tasks.find((t) => t.id === activeTimer.taskId) ?? null : null),
+    [activeTimer, tasks]
   );
+
+  const sessionSubject = useMemo(() => {
+    const subId = activeTimer?.subjectId || sessionChapter?.subjectId || sessionTask?.subjectId;
+    return subId ? subjectMap.get(subId) : undefined;
+  }, [activeTimer, sessionChapter, sessionTask, subjectMap]);
 
   // Signal the pre-bundle HTML launch loader only when a verified session finishes loading.
   const hasSessionHint = readSessionHint();
@@ -2019,6 +2274,233 @@ function GradlyApp() {
       `Deleted folder "${folder.name}"`
     );
 
+  const syncLocalPlanningState = () => {
+    const cache = loadLocalPlanningCache(user.uid, workspace.id);
+    setTasks(cache.tasks);
+    setDailyReviews(cache.dailyReviews);
+    setScheduleEvents(cache.scheduleEvents);
+    setStudySessions(cache.studySessions);
+  };
+
+  const handlePlanningRulesBlocked = () => {
+    setPlanningRulesBlocked(true);
+  };
+
+  const handleCreateTask = async (input: CreateStudyTaskInput) => {
+    await runMutation(async () => {
+      const res = await createStudyTask(user.uid, workspace.id, input, {
+        onRulesBlocked: handlePlanningRulesBlocked,
+      });
+      if (res.persistedLocally || planningRulesBlocked) {
+        syncLocalPlanningState();
+      }
+    }, `Added task "${input.title}"`);
+  };
+
+  const handleUpdateTask = async (
+    taskId: string,
+    updates: Partial<
+      Omit<StudyTaskRecord, 'id' | 'ownerId' | 'workspaceId' | 'createdAt' | 'updatedAt'>
+    >
+  ) => {
+    await runMutation(async () => {
+      const res = await updateStudyTask(user.uid, workspace.id, taskId, updates, {
+        onRulesBlocked: handlePlanningRulesBlocked,
+      });
+      if (res.persistedLocally || planningRulesBlocked) {
+        syncLocalPlanningState();
+      }
+    });
+  };
+
+  const handleBulkUpdateTasks = async (
+    items: StudyTaskRecord[],
+    updates: Parameters<typeof bulkUpdateStudyTasks>[3],
+    label: string
+  ) => {
+    await runMutation(async () => {
+      const res = await bulkUpdateStudyTasks(user.uid, workspace.id, items, updates, label, {
+        onRulesBlocked: handlePlanningRulesBlocked,
+      });
+      if (res.persistedLocally || planningRulesBlocked) {
+        syncLocalPlanningState();
+      }
+    }, label);
+  };
+
+  const handleDeleteTask = async (task: StudyTaskRecord) => {
+    await runMutation(async () => {
+      const res = await deleteStudyTask(user.uid, workspace.id, task, {
+        onRulesBlocked: handlePlanningRulesBlocked,
+      });
+      if (res.persistedLocally || planningRulesBlocked) {
+        syncLocalPlanningState();
+      }
+    }, `Deleted "${task.title}"`);
+  };
+
+  const handleBulkDeleteTasks = async (items: StudyTaskRecord[]) => {
+    await runMutation(async () => {
+      const res = await bulkDeleteStudyTasks(user.uid, workspace.id, items, {
+        onRulesBlocked: handlePlanningRulesBlocked,
+      });
+      if (res.persistedLocally || planningRulesBlocked) {
+        syncLocalPlanningState();
+      }
+    }, `Deleted ${items.length} task${items.length === 1 ? '' : 's'}`);
+  };
+
+  const handleSaveDailyReview = async (
+    input: {
+      date: string;
+      intention: string;
+      targetHours: number;
+      reflection: string;
+      mood: DailyEnergyMood;
+      reviewed: boolean;
+      completedTaskIds: string[];
+      unfinishedTaskIds: string[];
+      decisions: DailyReviewDecision[];
+    },
+    existingCreatedAt?: DailyReviewRecord['createdAt']
+  ) => {
+    await runMutation(async () => {
+      const res = await saveDailyReview(
+        user.uid,
+        workspace.id,
+        input,
+        existingCreatedAt,
+        { onRulesBlocked: handlePlanningRulesBlocked }
+      );
+      if (res.persistedLocally || planningRulesBlocked) {
+        syncLocalPlanningState();
+      }
+    }, input.reviewed ? `Saved review for ${input.date}` : 'Saved daily plan');
+  };
+
+  const handleCreateScheduleEvent = async (input: CreateScheduleEventInput) => {
+    await runMutation(async () => {
+      const res = await createScheduleEvent(user.uid, workspace.id, input, {
+        onRulesBlocked: handlePlanningRulesBlocked,
+      });
+      if (res.persistedLocally || planningRulesBlocked) {
+        syncLocalPlanningState();
+      }
+    }, `Scheduled "${input.title}"`);
+  };
+
+  const handleUpdateScheduleEvent = async (
+    eventId: string,
+    updates: Partial<
+      Omit<ScheduleEventRecord, 'id' | 'ownerId' | 'workspaceId' | 'createdAt' | 'updatedAt'>
+    >
+  ) => {
+    await runMutation(async () => {
+      const res = await updateScheduleEvent(user.uid, workspace.id, eventId, updates, {
+        onRulesBlocked: handlePlanningRulesBlocked,
+      });
+      if (res.persistedLocally || planningRulesBlocked) {
+        syncLocalPlanningState();
+      }
+    }, 'Schedule item saved');
+  };
+
+  const handleDeleteScheduleEvent = async (ev: ScheduleEventRecord) => {
+    await runMutation(async () => {
+      const res = await deleteScheduleEvent(user.uid, workspace.id, ev, {
+        onRulesBlocked: handlePlanningRulesBlocked,
+      });
+      if (res.persistedLocally || planningRulesBlocked) {
+        syncLocalPlanningState();
+      }
+    }, `Removed "${ev.title}"`);
+  };
+
+  const handleCreateManualSession = async (input: CreateStudySessionInput) => {
+    const ch = input.chapterId ? chapters.find((c) => c.id === input.chapterId) ?? null : null;
+    const tk = input.taskId ? tasks.find((t) => t.id === input.taskId) ?? null : null;
+    await runMutation(async () => {
+      const res = await createStudySession(user.uid, workspace.id, input, ch, tk, {
+        onRulesBlocked: handlePlanningRulesBlocked,
+      });
+      if (res.persistedLocally || planningRulesBlocked) {
+        syncLocalPlanningState();
+      }
+    }, `Logged ${input.durationMinutes}m study session`);
+  };
+
+  const handleUpdateStudySession = async (
+    sessionId: string,
+    updates: Partial<{ notes: string; focusRating: number; archived: boolean }>
+  ) => {
+    await runMutation(async () => {
+      const res = await updateStudySession(user.uid, workspace.id, sessionId, updates, {
+        onRulesBlocked: handlePlanningRulesBlocked,
+      });
+      if (res.persistedLocally || planningRulesBlocked) {
+        syncLocalPlanningState();
+      }
+    });
+  };
+
+  const handleDeleteStudySession = async (session: StudySessionRecord) => {
+    await runMutation(async () => {
+      const res = await deleteStudySession(user.uid, workspace.id, session, {
+        onRulesBlocked: handlePlanningRulesBlocked,
+      });
+      if (res.persistedLocally || planningRulesBlocked) {
+        syncLocalPlanningState();
+      }
+    }, 'Deleted study session');
+  };
+
+  const handleFinishTimer = async (extra?: { notes?: string; focusRating?: number }) => {
+    if (!activeTimer) return;
+    const { activeMs, pausedMs } = computeTimerElapsedMs(activeTimer);
+    const durationMinutes = Math.max(1, Math.round(activeMs / 60000));
+    const pausedSeconds = Math.round(pausedMs / 1000);
+    const linkedCh = activeTimer.chapterId
+      ? chapters.find((c) => c.id === activeTimer.chapterId) ?? null
+      : null;
+    const linkedTask = activeTimer.taskId
+      ? tasks.find((t) => t.id === activeTimer.taskId) ?? null
+      : null;
+
+    await runMutation(async () => {
+      const res = await createStudySession(
+        user.uid,
+        workspace.id,
+        {
+          mode: activeTimer.mode,
+          presetLabel: activeTimer.presetLabel,
+          plannedMinutes: activeTimer.mode === 'pomodoro' ? activeTimer.focusMinutes : 0,
+          durationMinutes,
+          pausedSeconds,
+          startedAtIso: activeTimer.startedAtIso,
+          endedAtIso: new Date().toISOString(),
+          sessionDate: getLocalDateKey(),
+          subjectId: activeTimer.subjectId,
+          chapterId: activeTimer.chapterId,
+          taskId: activeTimer.taskId,
+          notes: extra?.notes,
+          focusRating: extra?.focusRating,
+        },
+        linkedCh,
+        linkedTask,
+        { onRulesBlocked: handlePlanningRulesBlocked }
+      );
+      if (res.persistedLocally || planningRulesBlocked) {
+        syncLocalPlanningState();
+      }
+    }, `Saved ${durationMinutes}m focus session (paused time excluded)`);
+    setAndPersistTimer(null);
+  };
+
+  const handleToggleTaskComplete = async (task: StudyTaskRecord) => {
+    const nextStatus = task.status === 'completed' ? 'todo' : 'completed';
+    await handleUpdateTask(task.id, { status: nextStatus });
+  };
+
   const breadcrumbLabel =
     route.page === 'progress'
       ? 'Overall Syllabus'
@@ -2030,6 +2512,14 @@ function GradlyApp() {
       ? 'Notes Library'
       : route.page === 'notesStudio'
       ? 'Notes Studio'
+      : route.page === 'tasks'
+      ? 'Tasks & Action List'
+      : route.page === 'planner'
+      ? 'Daily Planner'
+      : route.page === 'timetable'
+      ? 'Weekly Timetable'
+      : route.page === 'calendar'
+      ? 'Calendar & Tests'
       : route.page === 'sessions'
       ? 'Study Sessions'
       : route.page === 'mistakes'
@@ -2045,6 +2535,8 @@ function GradlyApp() {
       )}
 
       <AppShell
+        fullBleed={route.page === 'ai'}
+        hasActiveTimer={Boolean(activeTimer)}
         activeSection={activeSection}
         onSelectSection={handleSelectNavSection}
         breadcrumbLabel={breadcrumbLabel}
@@ -2088,6 +2580,9 @@ function GradlyApp() {
             resources={resources}
             studioNotes={studioNotes}
             assistantThreads={assistantThreads}
+            tasks={tasks}
+            scheduleEvents={scheduleEvents}
+            studySessions={studySessions}
             activities={activities}
             onOpenPanel={setActivePanel}
             onNavigateRoute={navigateRoute}
@@ -2096,6 +2591,8 @@ function GradlyApp() {
             }
             onOpenChapter={handleOpenChapter}
             onStartSession={handleStartSession}
+            onToggleTaskComplete={handleToggleTaskComplete}
+            onStartFocusTimer={startFocusTimer}
           />
         )}
 
@@ -2317,6 +2814,9 @@ function GradlyApp() {
               resources={resources}
               studioNotes={studioNotes}
               assistantThreads={assistantThreads}
+              tasks={tasks}
+              scheduleEvents={scheduleEvents}
+              studySessions={studySessions}
               activeTab={
                 (['overview', 'syllabus', 'notes', 'resources', 'practice', 'revision', 'tests', 'analytics'].includes(
                   route.query.tab ?? ''
@@ -2331,6 +2831,7 @@ function GradlyApp() {
               onBack={handleBack}
               onOpenChapter={handleOpenChapter}
               onStartSession={handleStartSession}
+              onStartTaskSession={handleStartTaskSession}
               onOpenQuickAddChapter={(subjectId) =>
                 setQuickAddState({ open: true, tab: 'chapter', subjectId })
               }
@@ -2548,11 +3049,107 @@ function GradlyApp() {
           />
         )}
 
+        {(route.page === 'tasks' || route.page === 'planner') && (
+          <TasksPlannerView
+            mode={route.page}
+            workspace={workspace}
+            subjects={subjects}
+            chapters={chapters}
+            topics={topics}
+            tasks={tasks}
+            dailyReviews={dailyReviews}
+            scheduleEvents={scheduleEvents}
+            studySessions={studySessions}
+            rulesBlocked={planningRulesBlocked}
+            initialTab={route.query.tab}
+            initialDate={route.query.date}
+            initialTaskId={route.query.taskId}
+            initialSubjectId={route.query.subject}
+            initialChapterId={route.query.chapter}
+            onNavigateRoute={navigateRoute}
+            onBack={handleBack}
+            onOpenChapter={handleOpenChapter}
+            onStartTaskSession={handleStartTaskSession}
+            onCreateTask={handleCreateTask}
+            onUpdateTask={handleUpdateTask}
+            onBulkUpdateTasks={handleBulkUpdateTasks}
+            onDeleteTask={handleDeleteTask}
+            onBulkDeleteTasks={handleBulkDeleteTasks}
+            onSaveDailyReview={handleSaveDailyReview}
+          />
+        )}
+
+        {(route.page === 'timetable' || route.page === 'calendar') && (
+          <CalendarTimetableView
+            mode={route.page}
+            workspace={workspace}
+            subjects={subjects}
+            chapters={chapters}
+            tasks={tasks}
+            scheduleEvents={scheduleEvents}
+            rulesBlocked={planningRulesBlocked}
+            initialDate={route.query.date}
+            initialView={route.query.view}
+            initialSubjectId={route.query.subject}
+            initialChapterId={route.query.chapter}
+            initialEventId={route.query.eventId}
+            onNavigateRoute={navigateRoute}
+            onBack={handleBack}
+            onOpenChapter={handleOpenChapter}
+            onStartFocusForEvent={(params) =>
+              startFocusTimer({
+                mode: 'pomodoro',
+                presetLabel: 'Classic 25 / 5',
+                focusMinutes: 25,
+                breakMinutes: 5,
+                subjectId: params.subjectId,
+                chapterId: params.chapterId,
+                taskId: params.taskId,
+                title: params.title,
+              })
+            }
+            onCreateEvent={handleCreateScheduleEvent}
+            onUpdateEvent={handleUpdateScheduleEvent}
+            onDeleteEvent={handleDeleteScheduleEvent}
+          />
+        )}
+
+        {route.page === 'sessions' && (
+          <StudySessionsView
+            workspace={workspace}
+            subjects={subjects}
+            chapters={chapters}
+            tasks={tasks}
+            sessions={studySessions}
+            activeTimer={activeTimer}
+            rulesBlocked={planningRulesBlocked}
+            initialSubjectId={route.query.subject}
+            initialChapterId={route.query.chapter}
+            initialTaskId={route.query.taskId}
+            onNavigateRoute={navigateRoute}
+            onBack={handleBack}
+            onOpenChapter={handleOpenChapter}
+            onStartTimer={startFocusTimer}
+            onTogglePause={handleToggleTimerPause}
+            onSwitchPhase={handleSwitchTimerPhase}
+            onFinishTimer={handleFinishTimer}
+            onDiscardTimer={handleDiscardTimer}
+            onCreateManualSession={handleCreateManualSession}
+            onUpdateSession={handleUpdateStudySession}
+            onDeleteSession={handleDeleteStudySession}
+          />
+        )}
+
         {route.page !== 'home' &&
           route.page !== 'progress' &&
           route.page !== 'notes' &&
           route.page !== 'notesStudio' &&
           route.page !== 'ai' &&
+          route.page !== 'tasks' &&
+          route.page !== 'planner' &&
+          route.page !== 'timetable' &&
+          route.page !== 'calendar' &&
+          route.page !== 'sessions' &&
           route.page !== 'activity' &&
           route.page !== 'subjects' &&
           route.page !== 'subjectWorkspace' &&
@@ -2663,6 +3260,39 @@ function GradlyApp() {
             threadId: opts?.threadId,
           })
         }
+        tasks={tasks}
+        scheduleEvents={scheduleEvents}
+        studySessions={studySessions}
+        onQuickCreateTask={async (ch, titleText) => {
+          await handleCreateTask({
+            title: titleText,
+            subjectId: ch.subjectId,
+            chapterId: ch.id,
+            category: 'study',
+            priority: ch.priority || 'Normal',
+            plannedDate: getLocalDateKey(),
+          });
+        }}
+        onToggleTaskComplete={handleToggleTaskComplete}
+        onOpenTasksForChapter={(ch, taskId) =>
+          navigateRoute('tasks', {
+            subject: ch.subjectId,
+            chapter: ch.id,
+            taskId,
+          })
+        }
+        onOpenCalendarForChapter={(ch) =>
+          navigateRoute('calendar', {
+            subject: ch.subjectId,
+            chapter: ch.id,
+          })
+        }
+        onOpenSessionsForChapter={(ch) =>
+          navigateRoute('sessions', {
+            subject: ch.subjectId,
+            chapter: ch.id,
+          })
+        }
       />
 
       <ResourceFormModal
@@ -2723,9 +3353,25 @@ function GradlyApp() {
         subjects={subjects}
         chapters={chapters}
         topics={topics}
+        tasks={tasks}
+        scheduleEvents={scheduleEvents}
         onNavigate={handleSelectNavSection}
         onOpenChapter={handleOpenChapter}
         onOpenSubjectInSyllabus={handleOpenSubjectInSyllabus}
+        onOpenTask={(tk) =>
+          navigateRoute('tasks', {
+            subject: tk.subjectId || undefined,
+            chapter: tk.chapterId || undefined,
+            taskId: tk.id,
+          })
+        }
+        onOpenScheduleEvent={(ev) =>
+          navigateRoute('calendar', {
+            date: ev.date,
+            eventId: ev.id,
+            subject: ev.subjectId || undefined,
+          })
+        }
       />
 
       <QuickAddModal
@@ -2734,6 +3380,7 @@ function GradlyApp() {
         defaultSubjectId={quickAddState.subjectId}
         subjects={subjects}
         sections={sections}
+        chapters={chapters}
         chapterCountBySubject={chapterCountBySubject}
         onClose={() => setQuickAddState((prev) => ({ ...prev, open: false }))}
         onAddChapter={(input: CreateChapterInput) =>
@@ -2748,23 +3395,20 @@ function GradlyApp() {
             `Added ${input.name}`
           ).then(() => undefined)
         }
+        onAddTask={handleCreateTask}
       />
 
       <StudySessionBar
-        session={studySession}
+        timer={activeTimer}
         chapter={sessionChapter}
         subject={sessionSubject}
-        onTogglePause={handleToggleSessionPause}
-        onDiscard={() => setStudySession(null)}
+        task={sessionTask}
+        onTogglePause={handleToggleTimerPause}
+        onSwitchPhase={handleSwitchTimerPhase}
+        onDiscard={handleDiscardTimer}
         onOpenChapter={handleOpenChapter}
-        onFinish={async (elapsedMinutes) => {
-          if (!sessionChapter) return;
-          await runMutation(
-            () => logStudySession(user.uid, workspace.id, sessionChapter, elapsedMinutes),
-            `Saved ${elapsedMinutes}m study session`
-          );
-          setStudySession(null);
-        }}
+        onOpenSessionsPage={() => navigateRoute('sessions')}
+        onFinish={() => handleFinishTimer()}
       />
 
       {newWorkspaceOpen && (

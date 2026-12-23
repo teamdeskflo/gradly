@@ -30,6 +30,7 @@
     "katex": "^0.19.1",
     "lucide-react": "^0.546.0",
     "mammoth": "^1.13.1",
+    "marked": "^18.4.4",
     "openai": "^7.80.0",
     "pdf-parse": "^2.4.5",
     "pdfkit": "^0.21.0",

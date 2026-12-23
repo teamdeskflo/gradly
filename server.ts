@@ -3138,6 +3138,385 @@ export function createGradlyServer() {
     }
   });
 
+  app.post('/api/ai/assistant-stream', requireVerifiedUser, async (req: AuthedRequest, res: Response) => {
+    const uid = req.user?.uid ?? '';
+    const body = (req.body ?? {}) as {
+      provider?: 'auto' | 'gemini' | 'openai';
+      taskMode?: 'standard' | 'lite';
+      geminiModel?: string;
+      geminiLiteModel?: string;
+      openaiModel?: string;
+      paidCallConsentGranted?: boolean;
+      userDailyLimit?: number;
+      mode?: string;
+      groundingMode?: 'auto' | 'source_only';
+      language?: string;
+      prompt?: string;
+      questionText?: string;
+      studentAnswer?: string;
+      subjectSummary?: string;
+      chapterSummary?: string;
+      sources?: {
+        kind?: string;
+        id?: string;
+        label?: string;
+        text?: string;
+        imageDataUrl?: string;
+        mimeType?: string;
+      }[];
+      history?: { role?: 'user' | 'assistant'; content?: string }[];
+    };
+
+    const mode = ASSISTANT_MODE_SYSTEM_RULES[body.mode ?? ''] ? (body.mode as string) : 'chat';
+    const groundingMode: 'auto' | 'source_only' =
+      body.groundingMode === 'source_only' ? 'source_only' : 'auto';
+    const userPrompt = (body.prompt ?? '').trim().slice(0, 6000);
+    const questionText = (body.questionText ?? '').trim().slice(0, 3000);
+    const studentAnswer = (body.studentAnswer ?? '').trim().slice(0, 6000);
+    const subjectSummary = (body.subjectSummary ?? '').trim().slice(0, 8000);
+    const chapterSummary = (body.chapterSummary ?? '').trim().slice(0, 6000);
+
+    if (mode === 'answer_review' && !studentAnswer && !userPrompt) {
+      res.status(400).json({ error: 'Paste your answer before requesting an answer review.' });
+      return;
+    }
+    if (mode !== 'answer_review' && !userPrompt) {
+      res.status(400).json({ error: 'Enter a question or instruction for the AI Assistant.' });
+      return;
+    }
+
+    const rawSources = Array.isArray(body.sources) ? body.sources : [];
+    const usableSources = rawSources
+      .filter((s) => ((s.text || '').trim().length > 0 || (s.imageDataUrl && s.imageDataUrl.includes(';base64,'))))
+      .slice(0, 12);
+    const hasWorkspaceSnapshot = Boolean(
+      (mode === 'study_plans' || mode === 'revision_suggestions') &&
+        (chapterSummary.length > 0 || subjectSummary.length > 0)
+    );
+    const hasReadableSource = usableSources.length > 0 || hasWorkspaceSnapshot;
+
+    if (groundingMode === 'source_only' && !hasReadableSource) {
+      res.status(400).json({
+        error:
+          'Strict source-only mode requires at least one readable source (personal notes, Studio note, resource text, or uploaded file). Attach a source or switch to Auto (source + general).',
+      });
+      return;
+    }
+
+    const resolved = resolveAiConfigForRequest(uid, body);
+    if (!resolved.ok) {
+      if (resolved.payload.retryAfterSeconds) {
+        res.set('Retry-After', String(resolved.payload.retryAfterSeconds));
+      }
+      res.status(resolved.status).json(resolved.payload);
+      return;
+    }
+
+    const isStructuredMode = [
+      'flashcards',
+      'quizzes',
+      'answer_review',
+      'checklists',
+      'study_plans',
+      'revision_suggestions',
+    ].includes(mode);
+
+    const language = (body.language || 'English').trim().slice(0, 40);
+    const systemInstruction = [
+      'You are Gradly AI Study Assistant — an accurate, encouraging academic tutor.',
+      `Output Language: ${language}.`,
+      `Mode Task (${mode}): ${ASSISTANT_MODE_SYSTEM_RULES[mode]}`,
+      'Formatting Rules:',
+      '- Write clean GitHub-Flavored Markdown (headings, lists, bold, fenced code blocks with language tags, and GFM tables `| col | col |`).',
+      '- For mathematics, use valid KaTeX LaTeX delimiters: `$inline$` for inline math and `$$display$$` (on its own lines) for block equations. Never use `$` around currency numbers like `$50` as math.',
+      'Honesty & Grounding Rule:',
+      hasReadableSource
+        ? groundingMode === 'source_only'
+          ? '- STRICT SOURCE-ONLY MODE: Answer ONLY using the provided sources and workspace snapshot below. If a detail is not in the sources, explicitly say "(Not covered in your selected sources)."'
+          : '- Prioritise the provided sources and workspace snapshot. Combine with general academic explanations only where needed to clarify.'
+        : '- No readable source text or files were attached. Answer using general academic knowledge and never claim the answer came from student notes or files.',
+      isStructuredMode
+        ? [
+            'Output Format:',
+            '1) First, write the readable Markdown reply (intro, summary, or GFM table overview).',
+            '2) At the very end of your response, append ONE delimited JSON block wrapped EXACTLY like this:',
+            '<!-- GRADLY_STRUCTURED -->',
+            '{"grounding":"source_based"|"mixed"|"general","structured":{...}}',
+            '<!-- /GRADLY_STRUCTURED -->',
+            'Include only the structured key required for this mode (flashcards, quiz, checklist, studyPlan, revisionSuggestions, or answerReview).',
+          ].join('\n')
+        : [
+            'Output Format:',
+            'Write ONLY clean Markdown directly (do NOT wrap the reply in JSON).',
+            'On the very last line, append one silent tag: <!-- GROUNDING:source_based --> or <!-- GROUNDING:mixed --> or <!-- GROUNDING:general -->.',
+          ].join('\n'),
+    ].join('\n');
+
+    const historyTurns = Array.isArray(body.history)
+      ? body.history
+          .filter((h) => (h.role === 'user' || h.role === 'assistant') && (h.content || '').trim())
+          .slice(-10)
+          .map((h) => `${h.role === 'user' ? 'Student' : 'Assistant'}: ${(h.content || '').trim().slice(0, 1200)}`)
+      : [];
+
+    const sourceManifest = usableSources
+      .map((s, idx) => {
+        const label = (s.label || `Source ${idx + 1}`).trim().slice(0, 120);
+        const kind = (s.kind || 'file').trim().slice(0, 20);
+        const text = (s.text || '').trim().slice(0, 14000);
+        return `--- SOURCE ${idx + 1}: "${label}" (${kind}) ---\n${text || '[Attached image source]'}`;
+      })
+      .join('\n\n');
+
+    const promptSections = [
+      subjectSummary ? `WORKSPACE / SUBJECT CONTEXT:\n${subjectSummary}` : '',
+      chapterSummary ? `SELECTED CHAPTER CONTEXT:\n${chapterSummary}` : '',
+      sourceManifest ? `ATTACHED READABLE SOURCES:\n${sourceManifest}` : 'ATTACHED READABLE SOURCES: (none)',
+      historyTurns.length > 0 ? `RECENT CONVERSATION:\n${historyTurns.join('\n')}` : '',
+      mode === 'answer_review' && questionText ? `EXAM / PRACTICE QUESTION:\n${questionText}` : '',
+      mode === 'answer_review' && studentAnswer ? `STUDENT WRITTEN ANSWER:\n${studentAnswer}` : '',
+      userPrompt ? `STUDENT REQUEST:\n${userPrompt}` : '',
+    ].filter(Boolean);
+
+    const fullPrompt = promptSections.join('\n\n');
+
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+
+    let clientAborted = false;
+    const abortCtrl = new AbortController();
+    req.on('close', () => {
+      if (!res.writableEnded) {
+        clientAborted = true;
+        abortCtrl.abort();
+      }
+    });
+
+    const sendSse = (event: string, data: unknown) => {
+      if (clientAborted || res.writableEnded) return;
+      res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    };
+
+    try {
+      let rawText = '';
+
+      if (resolved.chosenProvider === 'gemini') {
+        const ai = getGeminiClient();
+        if (!ai) {
+          sendSse('error', { status: 400, error: 'GEMINI_API_KEY is not configured on the server.' });
+          res.end();
+          return;
+        }
+        const imageSources = usableSources.filter(
+          (s) => s.imageDataUrl && s.imageDataUrl.includes(';base64,')
+        );
+        let inputPayload: unknown = fullPrompt;
+        if (imageSources.length > 0) {
+          const contentBlocks: Array<{ type: string; text?: string; mime_type?: string; data?: string }> = [];
+          for (const img of imageSources.slice(0, 4)) {
+            const m = img.imageDataUrl!.match(/^data:(image\/[a-zA-Z0-9+.-]+);base64,(.+)$/);
+            if (m) {
+              contentBlocks.push({ type: 'image', mime_type: m[1], data: m[2] });
+            }
+          }
+          contentBlocks.push({ type: 'text', text: fullPrompt });
+          inputPayload = contentBlocks;
+        }
+
+        const stream = await ai.interactions.create(
+          {
+            model: resolved.chosenModel,
+            input: inputPayload as any,
+            system_instruction: systemInstruction,
+            store: false,
+            stream: true,
+            ...(resolved.chosenModel === 'gemini-helium'
+              ? { generation_config: { thinking_level: 'minimal' } }
+              : {}),
+          },
+          { signal: abortCtrl.signal }
+        );
+
+        for await (const ev of stream) {
+          if (clientAborted) break;
+          if (ev.event_type === 'step.delta' && ev.delta?.type === 'text' && ev.delta.text) {
+            rawText += ev.delta.text;
+            sendSse('delta', { text: ev.delta.text });
+          } else if (ev.event_type === 'error') {
+            throw new Error(ev.error?.message || 'Gemini stream returned an error.');
+          }
+        }
+      } else {
+        const openai = getOpenAiClient();
+        if (!openai) {
+          sendSse('error', { status: 400, error: 'OPENAI_API_KEY is not configured on the server.' });
+          res.end();
+          return;
+        }
+        const imageSources = usableSources.filter((s) => s.imageDataUrl);
+        const userContent: Array<
+          { type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } }
+        > = [{ type: 'text', text: fullPrompt }];
+        for (const img of imageSources.slice(0, 4)) {
+          if (img.imageDataUrl) {
+            userContent.push({ type: 'image_url', image_url: { url: img.imageDataUrl } });
+          }
+        }
+
+        const stream = await openai.chat.completions.create(
+          {
+            model: resolved.chosenModel,
+            stream: true,
+            messages: [
+              { role: 'system', content: systemInstruction },
+              { role: 'user', content: userContent },
+            ],
+          },
+          { signal: abortCtrl.signal }
+        );
+
+        for await (const chunk of stream) {
+          if (clientAborted) break;
+          const delta = chunk.choices[0]?.delta?.content;
+          if (delta) {
+            rawText += delta;
+            sendSse('delta', { text: delta });
+          }
+        }
+      }
+
+      if (clientAborted) {
+        res.end();
+        return;
+      }
+
+      const trimmedRaw = rawText.trim();
+      if (!trimmedRaw) {
+        sendSse('error', {
+          status: 502,
+          error: `${resolved.chosenProvider.toUpperCase()} returned an empty response. Please try again.`,
+        });
+        res.end();
+        return;
+      }
+
+      // Extract optional delimited structured payload & grounding tag
+      let cleanContent = trimmedRaw;
+      let claimedGrounding = '';
+      let structured: Record<string, unknown> | null = null;
+
+      const structuredMatch = trimmedRaw.match(
+        /<!--\s*GRADLY_STRUCTURED\s*-->([\s\S]*?)<!--\s*\/GRADLY_STRUCTURED\s*-->/i
+      );
+      if (structuredMatch) {
+        cleanContent = trimmedRaw.replace(structuredMatch[0], '').trim();
+        const jsonObj = extractJsonObject(structuredMatch[1]);
+        if (jsonObj) {
+          if (typeof jsonObj.grounding === 'string') claimedGrounding = jsonObj.grounding;
+          const targetObj = jsonObj.structured ?? jsonObj;
+          structured = sanitizeAssistantStructured(targetObj, mode);
+        }
+      } else if (isStructuredMode && trimmedRaw.startsWith('{')) {
+        const jsonObj = extractJsonObject(trimmedRaw);
+        if (jsonObj) {
+          if (typeof jsonObj.content === 'string' && jsonObj.content.trim()) {
+            cleanContent = jsonObj.content.trim();
+          }
+          if (typeof jsonObj.grounding === 'string') claimedGrounding = jsonObj.grounding;
+          structured = sanitizeAssistantStructured(jsonObj.structured ?? jsonObj, mode);
+        }
+      }
+
+      const groundingTagMatch = cleanContent.match(
+        /<!--\s*GROUNDING:(source_based|mixed|general)\s*-->/i
+      );
+      if (groundingTagMatch) {
+        if (!claimedGrounding) claimedGrounding = groundingTagMatch[1].toLowerCase();
+        cleanContent = cleanContent.replace(groundingTagMatch[0], '').trim();
+      }
+      // Clean any trailing unclosed marker if stream hit token limit
+      cleanContent = cleanContent.replace(/<!--\s*(?:GRADLY_STRUCTURED|GROUNDING)[\s\S]*$/i, '').trim();
+
+      let grounding: 'source_based' | 'mixed' | 'general' = 'general';
+      if (!hasReadableSource) {
+        grounding = 'general';
+      } else if (groundingMode === 'source_only') {
+        grounding = 'source_based';
+      } else if (
+        claimedGrounding === 'source_based' ||
+        claimedGrounding === 'mixed' ||
+        claimedGrounding === 'general'
+      ) {
+        grounding = claimedGrounding;
+      } else {
+        grounding = 'mixed';
+      }
+
+      const sourcesUsed: Array<{
+        kind: 'subject' | 'chapter' | 'note' | 'resource' | 'file';
+        id: string;
+        label: string;
+      }> = [];
+      if (grounding !== 'general') {
+        for (const s of usableSources) {
+          const validKind = ['subject', 'chapter', 'note', 'resource', 'file'].includes(s.kind ?? '')
+            ? (s.kind as 'subject' | 'chapter' | 'note' | 'resource' | 'file')
+            : 'file';
+          sourcesUsed.push({
+            kind: validKind,
+            id: (s.id || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128),
+            label: (s.label || 'Source').trim().slice(0, 120),
+          });
+        }
+        if (sourcesUsed.length === 0 && hasWorkspaceSnapshot) {
+          sourcesUsed.push({
+            kind: chapterSummary ? 'chapter' : 'subject',
+            id: '',
+            label: chapterSummary ? 'Selected Chapter Progress' : 'Subject Progress Snapshot',
+          });
+        }
+      }
+
+      const updatedCount = incrementRequestsToday(uid);
+
+      sendSse('done', {
+        content: cleanContent,
+        grounding,
+        sourcesUsed: sourcesUsed.slice(0, 15),
+        structured,
+        providerUsed: resolved.chosenProvider,
+        modelUsed: resolved.chosenModel,
+        serverRequestsToday: updatedCount,
+        serverDailyLimit: SERVER_DAILY_LIMIT,
+      });
+      res.end();
+    } catch (err) {
+      if (clientAborted) {
+        res.end();
+        return;
+      }
+      if (isRateLimitError(err)) {
+        const retryAfter = extractRetryAfterSeconds(err);
+        sendSse('error', {
+          status: 429,
+          code: 'RATE_LIMITED',
+          retryAfterSeconds: retryAfter,
+          error: formatAiError(resolved.chosenProvider, err),
+        });
+        res.end();
+        return;
+      }
+      sendSse('error', {
+        status: 502,
+        error: formatAiError(resolved.chosenProvider, err),
+      });
+      res.end();
+    }
+  });
+
   app.post('/api/export/pdf', requireVerifiedUser, async (req: AuthedRequest, res: Response) => {
     try {
       const payload = (req.body ?? {}) as PdfExportPayload;

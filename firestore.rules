@@ -577,11 +577,154 @@ service cloud.firestore {
         && data.action is string && data.action.size() >= 1 && data.action.size() <= 120
         && data.entityType in [
           'workspace', 'subject', 'section', 'chapter', 'topic',
-          'resource', 'folder', 'studio_note', 'ai_settings', 'ai_assistant', 'settings'
+          'resource', 'folder', 'studio_note', 'ai_settings', 'ai_assistant', 'settings',
+          'task', 'schedule_event', 'study_session', 'daily_review'
         ]
         && (!('entityId' in data) || isOptionalId(data.entityId))
         && data.entityTitle is string && data.entityTitle.size() <= 160
         && data.createdAt == request.time;
+    }
+
+    function isValidStudyTask(data) {
+      return data.keys().hasAll([
+          'ownerId', 'workspaceId', 'title', 'description', 'category', 'status',
+          'priority', 'dueDate', 'dueTime', 'plannedDate', 'estimatedMinutes',
+          'actualMinutes', 'subjectId', 'chapterId', 'topicId', 'tags', 'subtasks',
+          'completedAt', 'reviewedAt', 'carryOverCount', 'archived', 'order',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'workspaceId', 'title', 'description', 'category', 'status',
+          'priority', 'dueDate', 'dueTime', 'plannedDate', 'estimatedMinutes',
+          'actualMinutes', 'subjectId', 'chapterId', 'topicId', 'tags', 'subtasks',
+          'completedAt', 'reviewedAt', 'carryOverCount', 'archived', 'order',
+          'createdAt', 'updatedAt'
+        ])
+        && data.ownerId == request.auth.uid
+        && isOwnedWorkspace(data.workspaceId)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.description is string && data.description.size() <= 2000
+        && data.category in ['study', 'reading', 'practice', 'revision', 'assignment', 'test_prep', 'admin']
+        && data.status in ['todo', 'in_progress', 'completed']
+        && isValidPriority(data.priority)
+        && data.dueDate is string && data.dueDate.size() <= 20
+        && data.dueTime is string && data.dueTime.size() <= 10
+        && data.plannedDate is string && data.plannedDate.size() <= 20
+        && data.estimatedMinutes is number && data.estimatedMinutes >= 0 && data.estimatedMinutes <= 1440
+        && data.actualMinutes is number && data.actualMinutes >= 0 && data.actualMinutes <= 100000
+        && isOptionalId(data.subjectId)
+        && isOptionalId(data.chapterId)
+        && isOptionalId(data.topicId)
+        && data.tags is list && data.tags.size() <= 12
+        && data.subtasks is list && data.subtasks.size() <= 20
+        && data.completedAt is string && data.completedAt.size() <= 40
+        && data.reviewedAt is string && data.reviewedAt.size() <= 40
+        && data.carryOverCount is number && data.carryOverCount >= 0 && data.carryOverCount <= 1000
+        && data.archived is bool
+        && data.order is number && data.order >= 0 && data.order <= 100000
+        && data.createdAt == request.time
+        && data.updatedAt == request.time;
+    }
+
+    function isValidDailyReview(data) {
+      return data.keys().hasAll([
+          'ownerId', 'workspaceId', 'date', 'intention', 'targetHours',
+          'reflection', 'mood', 'reviewed', 'completedTaskIds',
+          'unfinishedTaskIds', 'decisions', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'workspaceId', 'date', 'intention', 'targetHours',
+          'reflection', 'mood', 'reviewed', 'completedTaskIds',
+          'unfinishedTaskIds', 'decisions', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId == request.auth.uid
+        && isOwnedWorkspace(data.workspaceId)
+        && data.date is string && data.date.size() >= 1 && data.date.size() <= 20
+        && data.intention is string && data.intention.size() <= 300
+        && data.targetHours is number && data.targetHours >= 0 && data.targetHours <= 24
+        && data.reflection is string && data.reflection.size() <= 3000
+        && data.mood in ['', 'focused', 'steady', 'tired', 'overwhelmed']
+        && data.reviewed is bool
+        && data.completedTaskIds is list && data.completedTaskIds.size() <= 200
+        && data.unfinishedTaskIds is list && data.unfinishedTaskIds.size() <= 200
+        && data.decisions is list && data.decisions.size() <= 100
+        && data.createdAt == request.time
+        && data.updatedAt == request.time;
+    }
+
+    function isValidScheduleEvent(data) {
+      return data.keys().hasAll([
+          'ownerId', 'workspaceId', 'title', 'kind', 'status', 'date',
+          'startTime', 'endTime', 'allDay', 'recurring', 'weekdays', 'repeatUntil',
+          'subjectId', 'chapterId', 'taskId', 'syllabusScope', 'locationOrLink',
+          'scoreObtained', 'scoreMax', 'notes', 'color', 'archived',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'workspaceId', 'title', 'kind', 'status', 'date',
+          'startTime', 'endTime', 'allDay', 'recurring', 'weekdays', 'repeatUntil',
+          'subjectId', 'chapterId', 'taskId', 'syllabusScope', 'locationOrLink',
+          'scoreObtained', 'scoreMax', 'notes', 'color', 'archived',
+          'createdAt', 'updatedAt'
+        ])
+        && data.ownerId == request.auth.uid
+        && isOwnedWorkspace(data.workspaceId)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.kind in ['study_block', 'class_block', 'revision_block', 'deadline', 'test_exam']
+        && data.status in ['scheduled', 'completed', 'missed', 'cancelled']
+        && data.date is string && data.date.size() >= 1 && data.date.size() <= 20
+        && data.startTime is string && data.startTime.size() <= 10
+        && data.endTime is string && data.endTime.size() <= 10
+        && data.allDay is bool
+        && data.recurring is bool
+        && data.weekdays is list && data.weekdays.size() <= 7
+        && data.repeatUntil is string && data.repeatUntil.size() <= 20
+        && isOptionalId(data.subjectId)
+        && isOptionalId(data.chapterId)
+        && isOptionalId(data.taskId)
+        && data.syllabusScope is string && data.syllabusScope.size() <= 500
+        && data.locationOrLink is string && data.locationOrLink.size() <= 300
+        && (data.scoreObtained == null || (data.scoreObtained is number && data.scoreObtained >= 0 && data.scoreObtained <= 10000))
+        && (data.scoreMax == null || (data.scoreMax is number && data.scoreMax >= 1 && data.scoreMax <= 10000))
+        && data.notes is string && data.notes.size() <= 2000
+        && data.color is string && data.color.size() <= 20
+        && data.archived is bool
+        && data.createdAt == request.time
+        && data.updatedAt == request.time;
+    }
+
+    function isValidStudySession(data) {
+      return data.keys().hasAll([
+          'ownerId', 'workspaceId', 'mode', 'presetLabel', 'plannedMinutes',
+          'durationMinutes', 'pausedSeconds', 'startedAtIso', 'endedAtIso',
+          'sessionDate', 'subjectId', 'chapterId', 'taskId', 'topicId',
+          'notes', 'focusRating', 'archived', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'workspaceId', 'mode', 'presetLabel', 'plannedMinutes',
+          'durationMinutes', 'pausedSeconds', 'startedAtIso', 'endedAtIso',
+          'sessionDate', 'subjectId', 'chapterId', 'taskId', 'topicId',
+          'notes', 'focusRating', 'archived', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId == request.auth.uid
+        && isOwnedWorkspace(data.workspaceId)
+        && data.mode in ['stopwatch', 'pomodoro', 'manual']
+        && data.presetLabel is string && data.presetLabel.size() <= 40
+        && data.plannedMinutes is number && data.plannedMinutes >= 0 && data.plannedMinutes <= 1440
+        && data.durationMinutes is number && data.durationMinutes >= 1 && data.durationMinutes <= 1440
+        && data.pausedSeconds is number && data.pausedSeconds >= 0 && data.pausedSeconds <= 86400
+        && data.startedAtIso is string && data.startedAtIso.size() <= 40
+        && data.endedAtIso is string && data.endedAtIso.size() <= 40
+        && data.sessionDate is string && data.sessionDate.size() >= 1 && data.sessionDate.size() <= 20
+        && isOptionalId(data.subjectId)
+        && isOptionalId(data.chapterId)
+        && isOptionalId(data.taskId)
+        && isOptionalId(data.topicId)
+        && data.notes is string && data.notes.size() <= 2000
+        && data.focusRating is number && data.focusRating >= 0 && data.focusRating <= 5
+        && data.archived is bool
+        && data.createdAt == request.time
+        && data.updatedAt == request.time;
     }
 
     // -------------------------------------------------------------------------
@@ -863,6 +1006,81 @@ service cloud.firestore {
       allow create: if isVerified() && isValidId(messageId) && isValidAssistantMessage(incoming());
       allow update: if false;
       allow delete: if isVerified() && isValidId(messageId) && existing().ownerId == request.auth.uid;
+    }
+
+    match /studyTasks/{taskId} {
+      allow get: if isValidId(taskId) && isSignedIn() && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isVerified() && isValidId(taskId) && isValidStudyTask(incoming());
+      allow update: if isVerified()
+        && isValidId(taskId)
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().workspaceId == existing().workspaceId
+        && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'description', 'category', 'status', 'priority',
+          'dueDate', 'dueTime', 'plannedDate', 'estimatedMinutes', 'actualMinutes',
+          'subjectId', 'chapterId', 'topicId', 'tags', 'subtasks',
+          'completedAt', 'reviewedAt', 'carryOverCount', 'archived', 'order', 'updatedAt'
+        ]);
+      allow delete: if isVerified() && isValidId(taskId) && existing().ownerId == request.auth.uid;
+    }
+
+    match /dailyReviews/{reviewId} {
+      allow get: if isValidId(reviewId) && isSignedIn() && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isVerified() && isValidId(reviewId) && isValidDailyReview(incoming());
+      allow update: if isVerified()
+        && isValidId(reviewId)
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().workspaceId == existing().workspaceId
+        && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'date', 'intention', 'targetHours', 'reflection', 'mood',
+          'reviewed', 'completedTaskIds', 'unfinishedTaskIds', 'decisions', 'updatedAt'
+        ]);
+      allow delete: if isVerified() && isValidId(reviewId) && existing().ownerId == request.auth.uid;
+    }
+
+    match /scheduleEvents/{eventId} {
+      allow get: if isValidId(eventId) && isSignedIn() && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isVerified() && isValidId(eventId) && isValidScheduleEvent(incoming());
+      allow update: if isVerified()
+        && isValidId(eventId)
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().workspaceId == existing().workspaceId
+        && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'kind', 'status', 'date', 'startTime', 'endTime', 'allDay',
+          'recurring', 'weekdays', 'repeatUntil', 'subjectId', 'chapterId',
+          'taskId', 'syllabusScope', 'locationOrLink', 'scoreObtained', 'scoreMax',
+          'notes', 'color', 'archived', 'updatedAt'
+        ]);
+      allow delete: if isVerified() && isValidId(eventId) && existing().ownerId == request.auth.uid;
+    }
+
+    match /studySessions/{sessionId} {
+      allow get: if isValidId(sessionId) && isSignedIn() && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isVerified() && isValidId(sessionId) && isValidStudySession(incoming());
+      allow update: if isVerified()
+        && isValidId(sessionId)
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().workspaceId == existing().workspaceId
+        && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'notes', 'focusRating', 'archived', 'updatedAt'
+        ]);
+      allow delete: if isVerified() && isValidId(sessionId) && existing().ownerId == request.auth.uid;
     }
 
     match /activityEvents/{eventId} {

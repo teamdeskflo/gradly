@@ -5,6 +5,7 @@ import {
   CalendarClock,
   Check,
   CheckCircle2,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   ClipboardCheck,
@@ -16,8 +17,9 @@ import {
   ListChecks,
   Loader2,
   MessageSquare,
-  PanelLeft,
-  PanelRight,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Paperclip,
   Pencil,
   Plus,
   RotateCcw,
@@ -25,7 +27,9 @@ import {
   Send,
   ShieldCheck,
   Shuffle,
+  SlidersHorizontal,
   Sparkles,
+  Square,
   Trash2,
   Upload,
   X,
@@ -66,11 +70,15 @@ import {
   type AssistantContextSourcePayload,
 } from '../lib/assistantService';
 import {
-  askAssistantWithAi,
+  askAssistantStreamWithAi,
   extractSourceViaServer,
   StudioAiApiError,
 } from '../lib/studioApi';
 import { updateUserAiSettings } from '../lib/notesStudioService';
+import {
+  parseMarkdownMathSegments,
+  stripStreamingMarkers,
+} from '../lib/markdownMath';
 
 interface AssistantViewProps {
   uid: string;
@@ -109,13 +117,22 @@ interface AssistantViewProps {
   onToast: (message: string, tone?: 'success' | 'error' | 'info') => void;
 }
 
-function formatShortDate(ms: number | undefined): string {
-  if (!ms) return '';
-  try {
-    return new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-  } catch {
-    return '';
-  }
+interface LocalThreadEntry {
+  thread: AssistantThreadRecord;
+  messages: AssistantMessageRecord[];
+  updatedMs: number;
+}
+
+interface FailedTurnInfo {
+  tempUserMsgId: string;
+  errorMessage: string;
+  prompt: string;
+  mode: AssistantMode;
+  questionText?: string;
+  studentAnswer?: string;
+  historySnapshot: { role: 'user' | 'assistant'; content: string }[];
+  userDisplayContent: string;
+  userSourceRefs: AssistantSourceRef[];
 }
 
 const MODE_ICONS: Record<AssistantMode, React.ComponentType<{ className?: string }>> = {
@@ -130,180 +147,187 @@ const MODE_ICONS: Record<AssistantMode, React.ComponentType<{ className?: string
   revision_suggestions: RotateCcw,
 };
 
-function renderInlineFormatting(text: string, keyPrefix: string): React.ReactNode[] {
-  const parts: React.ReactNode[] = [];
-  const regex = /(\*\*[^*]+\*\*|`[^`]+`|\*[^*\n]+\*)/g;
-  let lastIndex = 0;
-  let match: RegExpExecArray | null;
-  let idx = 0;
+const DATE_GROUP_ORDER = ['Today', 'Yesterday', 'Previous 7 days', 'Older'] as const;
+type DateGroupLabel = (typeof DATE_GROUP_ORDER)[number];
 
-  while ((match = regex.exec(text)) !== null) {
-    if (match.index > lastIndex) {
-      parts.push(text.slice(lastIndex, match.index));
-    }
-    const token = match[0];
-    if (token.startsWith('**') && token.endsWith('**')) {
-      parts.push(
-        <strong key={`${keyPrefix}-b-${idx}`} className="font-semibold text-[#171613] dark:text-[#F5F0E6]">
-          {token.slice(2, -2)}
-        </strong>
-      );
-    } else if (token.startsWith('`') && token.endsWith('`')) {
-      parts.push(
-        <code
-          key={`${keyPrefix}-c-${idx}`}
-          className="rounded bg-[#EDE5D7] px-1.5 py-0.5 font-mono text-[12px] text-[#292723] dark:bg-[#2A2823] dark:text-[#F5F0E6]"
-        >
-          {token.slice(1, -1)}
-        </code>
-      );
-    } else if (token.startsWith('*') && token.endsWith('*')) {
-      parts.push(
-        <em key={`${keyPrefix}-i-${idx}`} className="italic">
-          {token.slice(1, -1)}
-        </em>
-      );
-    }
-    lastIndex = match.index + token.length;
-    idx += 1;
-  }
-
-  if (lastIndex < text.length) {
-    parts.push(text.slice(lastIndex));
-  }
-  return parts;
+function getThreadTimestampMs(thread: AssistantThreadRecord, localUpdatedMs?: number): number {
+  const upd = thread.updatedAt?.toMillis?.();
+  if (typeof upd === 'number' && upd > 0) return upd;
+  const crt = thread.createdAt?.toMillis?.();
+  if (typeof crt === 'number' && crt > 0) return crt;
+  return localUpdatedMs ?? 0;
 }
 
-function SafeMarkdownBlock({ content }: { content: string }) {
-  const lines = content.replace(/\r\n/g, '\n').split('\n');
-  const blocks: React.ReactNode[] = [];
-  let i = 0;
+function getDateGroupLabel(timestampMs: number): DateGroupLabel {
+  if (!timestampMs) return 'Today';
+  const now = new Date();
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const oneDay = 24 * 60 * 60 * 1000;
+  if (timestampMs >= startOfToday) return 'Today';
+  if (timestampMs >= startOfToday - oneDay) return 'Yesterday';
+  if (timestampMs >= startOfToday - 6 * oneDay) return 'Previous 7 days';
+  return 'Older';
+}
 
-  while (i < lines.length) {
-    const line = lines[i];
+function getSidebarStorageKey(uid: string): string {
+  return `gradly-ai-sidebar-open:${uid}`;
+}
 
-    // Fenced code block
-    if (line.trim().startsWith('```')) {
-      const codeLines: string[] = [];
-      i += 1;
-      while (i < lines.length && !lines[i].trim().startsWith('```')) {
-        codeLines.push(lines[i]);
-        i += 1;
-      }
-      i += 1;
-      blocks.push(
-        <pre
-          key={`code-${i}`}
-          className="overflow-x-auto rounded-lg border border-[#DED4C3] bg-[#EFE9DD] p-3 font-mono text-xs leading-relaxed text-[#292723] dark:border-[#2E2C27] dark:bg-[#141310] dark:text-[#E8E2D6]"
-        >
-          <code>{codeLines.join('\n')}</code>
-        </pre>
-      );
-      continue;
-    }
+function getLocalThreadsStorageKey(uid: string, workspaceId: string): string {
+  return `gradly-ai-local-threads:${uid}:${workspaceId}`;
+}
 
-    // Blank line
-    if (!line.trim()) {
-      i += 1;
-      continue;
-    }
-
-    // Headings
-    const headingMatch = line.match(/^(#{1,3})\s+(.+)$/);
-    if (headingMatch) {
-      const level = headingMatch[1].length;
-      const text = headingMatch[2];
-      const cls =
-        level === 1
-          ? 'font-display text-lg font-bold tracking-tight text-[#171613] dark:text-[#F5F0E6]'
-          : level === 2
-            ? 'font-display text-[15px] font-bold tracking-tight text-[#171613] dark:text-[#F5F0E6] mt-2'
-            : 'text-sm font-semibold text-[#292723] dark:text-[#F5F0E6] mt-1';
-      blocks.push(
-        <div key={`h-${i}`} className={cls}>
-          {renderInlineFormatting(text, `h-${i}`)}
-        </div>
-      );
-      i += 1;
-      continue;
-    }
-
-    // Blockquote
-    if (line.trim().startsWith('>')) {
-      const quoteLines: string[] = [];
-      while (i < lines.length && lines[i].trim().startsWith('>')) {
-        quoteLines.push(lines[i].trim().replace(/^>\s?/, ''));
-        i += 1;
-      }
-      blocks.push(
-        <blockquote
-          key={`bq-${i}`}
-          className="border-l-2 border-[#FF6A00] bg-[#FAF5EC] px-3 py-2 text-xs leading-relaxed text-[#45413A] dark:bg-[#22201C] dark:text-[#CBC5B9]"
-        >
-          {quoteLines.map((q, qi) => (
-            <p key={qi}>{renderInlineFormatting(q, `bq-${i}-${qi}`)}</p>
-          ))}
-        </blockquote>
-      );
-      continue;
-    }
-
-    // Unordered list
-    if (/^\s*[-*•]\s+/.test(line)) {
-      const items: string[] = [];
-      while (i < lines.length && /^\s*[-*•]\s+/.test(lines[i])) {
-        items.push(lines[i].replace(/^\s*[-*•]\s+/, ''));
-        i += 1;
-      }
-      blocks.push(
-        <ul key={`ul-${i}`} className="list-disc space-y-1 pl-5 text-sm leading-relaxed">
-          {items.map((item, idx) => (
-            <li key={idx}>{renderInlineFormatting(item, `ul-${i}-${idx}`)}</li>
-          ))}
-        </ul>
-      );
-      continue;
-    }
-
-    // Ordered list
-    if (/^\s*\d+[.)]\s+/.test(line)) {
-      const items: string[] = [];
-      while (i < lines.length && /^\s*\d+[.)]\s+/.test(lines[i])) {
-        items.push(lines[i].replace(/^\s*\d+[.)]\s+/, ''));
-        i += 1;
-      }
-      blocks.push(
-        <ol key={`ol-${i}`} className="list-decimal space-y-1 pl-5 text-sm leading-relaxed">
-          {items.map((item, idx) => (
-            <li key={idx}>{renderInlineFormatting(item, `ol-${i}-${idx}`)}</li>
-          ))}
-        </ol>
-      );
-      continue;
-    }
-
-    // Regular paragraph
-    const paraLines: string[] = [];
-    while (
-      i < lines.length &&
-      lines[i].trim() &&
-      !lines[i].trim().startsWith('```') &&
-      !lines[i].trim().startsWith('>') &&
-      !/^#{1,3}\s+/.test(lines[i]) &&
-      !/^\s*[-*•]\s+/.test(lines[i]) &&
-      !/^\s*\d+[.)]\s+/.test(lines[i])
-    ) {
-      paraLines.push(lines[i]);
-      i += 1;
-    }
-    blocks.push(
-      <p key={`p-${i}`} className="text-sm leading-relaxed">
-        {renderInlineFormatting(paraLines.join(' '), `p-${i}`)}
-      </p>
-    );
+function loadSidebarPreference(uid: string): boolean {
+  try {
+    const saved = localStorage.getItem(getSidebarStorageKey(uid));
+    if (saved === 'true') return true;
+    if (saved === 'false') return false;
+  } catch {
+    // ignore storage failures
   }
+  return typeof window !== 'undefined' ? window.innerWidth >= 1024 : true;
+}
 
-  return <div className="space-y-2.5 text-[#312E29] dark:text-[#DDD7CB]">{blocks}</div>;
+function loadLocalThreadsFromStorage(
+  uid: string,
+  workspaceId: string
+): Record<string, LocalThreadEntry> {
+  try {
+    const raw = localStorage.getItem(getLocalThreadsStorageKey(uid, workspaceId));
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, LocalThreadEntry>;
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function CodeBlock({ lang, code }: { lang: string; code: string }) {
+  const [copied, setCopied] = useState(false);
+
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1600);
+    } catch {
+      // ignore clipboard restrictions
+    }
+  };
+
+  return (
+    <div className="my-3.5 overflow-hidden rounded-xl border border-[#DED4C3] bg-[#F2ECE0] dark:border-[#2F2C27] dark:bg-[#141310]">
+      <div className="flex items-center justify-between border-b border-[#DED4C3] bg-[#EAE2D3]/70 px-3.5 py-2 dark:border-[#2F2C27] dark:bg-[#1B1916]">
+        <span className="font-mono text-[12px] font-medium text-[#5E594F] dark:text-[#A9A193]">
+          {lang || 'code'}
+        </span>
+        <button
+          type="button"
+          onClick={() => void handleCopy()}
+          aria-label="Copy code block"
+          className="inline-flex items-center gap-1.5 rounded-lg border border-[#CFC4B0] bg-[#FCF9F4] px-2.5 py-1 text-[12px] font-medium text-[#292723] transition hover:border-[#FF6A00] dark:border-[#34312C] dark:bg-[#23211C] dark:text-[#F5F0E6]"
+        >
+          {copied ? (
+            <>
+              <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+              <span>Copied</span>
+            </>
+          ) : (
+            <>
+              <Copy className="h-3.5 w-3.5" />
+              <span>Copy code</span>
+            </>
+          )}
+        </button>
+      </div>
+      <pre className="overflow-x-auto p-3.5 font-mono text-[13px] leading-relaxed text-[#292723] dark:text-[#EDE7DB]">
+        <code>{code}</code>
+      </pre>
+    </div>
+  );
+}
+
+const PROSE_CLASSES = [
+  'text-[15px] leading-[1.68] text-[#292723] dark:text-[#EAE4D9] break-words',
+  '[&_h1]:font-display [&_h1]:text-[22px] [&_h1]:font-bold [&_h1]:tracking-tight [&_h1]:text-[#171613] dark:[&_h1]:text-[#F5F0E6] [&_h1]:mt-5 [&_h1]:mb-2.5 [&_h1:first-child]:mt-0',
+  '[&_h2]:font-display [&_h2]:text-[18px] [&_h2]:font-bold [&_h2]:tracking-tight [&_h2]:text-[#171613] dark:[&_h2]:text-[#F5F0E6] [&_h2]:mt-5 [&_h2]:mb-2 [&_h2:first-child]:mt-0',
+  '[&_h3]:font-display [&_h3]:text-[16px] [&_h3]:font-semibold [&_h3]:text-[#171613] dark:[&_h3]:text-[#F5F0E6] [&_h3]:mt-4 [&_h3]:mb-1.5 [&_h3:first-child]:mt-0',
+  '[&_h4]:text-[15px] [&_h4]:font-semibold [&_h4]:text-[#171613] dark:[&_h4]:text-[#F5F0E6] [&_h4]:mt-3 [&_h4]:mb-1',
+  '[&_p]:my-2.5 [&_p:first-child]:mt-0 [&_p:last-child]:mb-0',
+  '[&_ul]:my-2.5 [&_ul]:list-disc [&_ul]:pl-6 [&_ul]:space-y-1.5',
+  '[&_ol]:my-2.5 [&_ol]:list-decimal [&_ol]:pl-6 [&_ol]:space-y-1.5',
+  '[&_li]:leading-[1.65] [&_li>p]:my-1',
+  '[&_strong]:font-semibold [&_strong]:text-[#171613] dark:[&_strong]:text-[#F5F0E6]',
+  '[&_em]:italic',
+  '[&_a]:text-[#B85000] dark:[&_a]:text-[#FF9547] [&_a]:underline [&_a]:underline-offset-2 hover:[&_a]:text-[#FF6A00]',
+  '[&_hr]:my-5 [&_hr]:border-0 [&_hr]:border-t [&_hr]:border-[#DDD4C3] dark:[&_hr]:border-[#2F2C27]',
+  '[&_blockquote]:my-3.5 [&_blockquote]:rounded-xl [&_blockquote]:border [&_blockquote]:border-[#DED4C3] dark:[&_blockquote]:border-[#2F2C27] [&_blockquote]:bg-[#FCF9F4] dark:[&_blockquote]:bg-[#171613] [&_blockquote]:px-4 [&_blockquote]:py-3 [&_blockquote]:text-[14px] [&_blockquote]:text-[#4A453D] dark:[&_blockquote]:text-[#CBC5B9]',
+  '[&_code]:rounded [&_code]:bg-[#EAE2D3] dark:[&_code]:bg-[#25231E] [&_code]:px-1.5 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-[13px] [&_code]:text-[#292723] dark:[&_code]:text-[#F5F0E6]',
+  '[&_.katex]:text-[1.03em] [&_.katex-display]:my-0',
+].join(' ');
+
+const TABLE_CLASSES = [
+  'w-full min-w-max border-collapse text-left text-[13.5px] leading-snug text-[#292723] dark:text-[#EAE4D9]',
+  '[&_thead]:bg-[#EAE2D3]/75 dark:[&_thead]:bg-[#1F1D19] [&_thead]:border-b [&_thead]:border-[#CFC4B0] dark:[&_thead]:border-[#34312C]',
+  '[&_th]:px-3.5 [&_th]:py-2.5 [&_th]:font-display [&_th]:text-[13px] [&_th]:font-semibold [&_th]:text-[#171613] dark:[&_th]:text-[#F5F0E6] [&_th]:whitespace-nowrap',
+  '[&_td]:px-3.5 [&_td]:py-2.5 [&_td]:align-top [&_td]:border-t [&_td]:border-[#E5DDD0] dark:[&_td]:border-[#292723] [&_td]:tabular-nums',
+  '[&_tbody_tr:hover]:bg-[#F5F0E6]/65 dark:[&_tbody_tr:hover]:bg-[#201E1A]',
+  '[&_code]:rounded [&_code]:bg-[#EAE2D3] dark:[&_code]:bg-[#25231E] [&_code]:px-1.5 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-[12px]',
+].join(' ');
+
+function MarkdownMathContent({
+  content,
+  allowWideTables = true,
+}: {
+  content: string;
+  allowWideTables?: boolean;
+}) {
+  const segments = useMemo(() => parseMarkdownMathSegments(content), [content]);
+
+  if (segments.length === 0) return null;
+
+  return (
+    <div className="space-y-3">
+      {segments.map((seg, idx) => {
+        if (seg.type === 'code') {
+          return (
+            <div key={idx} className={allowWideTables ? 'mx-auto w-full max-w-[800px]' : 'w-full'}>
+              <CodeBlock lang={seg.lang} code={seg.code} />
+            </div>
+          );
+        }
+
+        if (seg.type === 'math-display') {
+          return (
+            <div
+              key={idx}
+              className={`${allowWideTables ? 'mx-auto w-full max-w-[800px]' : 'w-full'} overflow-x-auto rounded-xl border border-[#E5DDD0] bg-[#FCF9F4] px-4 py-3 text-center text-[#171613] dark:border-[#2A2823] dark:bg-[#161512] dark:text-[#F5F0E6]`}
+              dangerouslySetInnerHTML={{ __html: seg.html }}
+            />
+          );
+        }
+
+        if (seg.type === 'table') {
+          return (
+            <div
+              key={idx}
+              className={`${allowWideTables ? 'mx-auto w-full max-w-[1060px]' : 'w-full'} overflow-x-auto rounded-xl border border-[#DDD4C3] bg-[#FCF9F4] dark:border-[#2F2C27] dark:bg-[#161512]`}
+            >
+              <div className={TABLE_CLASSES} dangerouslySetInnerHTML={{ __html: seg.html }} />
+            </div>
+          );
+        }
+
+        return (
+          <div
+            key={idx}
+            className={`${allowWideTables ? 'mx-auto w-full max-w-[800px]' : 'w-full'} ${PROSE_CLASSES}`}
+            dangerouslySetInnerHTML={{ __html: seg.html }}
+          />
+        );
+      })}
+    </div>
+  );
 }
 
 function FlashcardsWidget({ cards }: { cards: AssistantFlashcard[] }) {
@@ -332,9 +356,9 @@ function FlashcardsWidget({ cards }: { cards: AssistantFlashcard[] }) {
   };
 
   return (
-    <div className="mt-3 rounded-xl border border-[#DED4C3] bg-[#FBF8F2] p-4 dark:border-[#2E2C27] dark:bg-[#141310]">
+    <div className="mt-4 rounded-xl border border-[#DED4C3] bg-[#FCF9F4] p-4 dark:border-[#2E2C27] dark:bg-[#161512]">
       <div className="mb-3 flex items-center justify-between gap-2">
-        <span className="text-xs font-semibold text-[#5E594F] dark:text-[#A9A396]">
+        <span className="text-xs font-semibold tabular-nums text-[#5E594F] dark:text-[#A9A396]">
           Card {index + 1} of {deck.length} · {flipped ? 'Answer' : 'Prompt'}
         </span>
         <button
@@ -352,7 +376,7 @@ function FlashcardsWidget({ cards }: { cards: AssistantFlashcard[] }) {
         onClick={() => setFlipped((f) => !f)}
         className="flex min-h-[140px] w-full flex-col items-center justify-center rounded-xl border border-[#CFC4B0] bg-white px-5 py-6 text-center transition hover:border-[#FF6A00] dark:border-[#34312C] dark:bg-[#1D1B17] dark:hover:border-[#FF6A00]"
       >
-        <div className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-[#B85000] dark:text-[#FF9547]">
+        <div className="mb-2 text-[11px] font-semibold tracking-wider text-[#B85000] dark:text-[#FF9547]">
           {flipped ? 'Back' : 'Front'} — tap to flip
         </div>
         <div className="max-w-lg text-sm font-medium leading-relaxed text-[#171613] dark:text-[#F5F0E6]">
@@ -404,9 +428,9 @@ function QuizWidget({ questions }: { questions: AssistantQuizQuestion[] }) {
   );
 
   return (
-    <div className="mt-3 space-y-3 rounded-xl border border-[#DED4C3] bg-[#FBF8F2] p-4 dark:border-[#2E2C27] dark:bg-[#141310]">
+    <div className="mt-4 space-y-3 rounded-xl border border-[#DED4C3] bg-[#FCF9F4] p-4 dark:border-[#2E2C27] dark:bg-[#161512]">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-xs font-semibold text-[#5E594F] dark:text-[#A9A396]">
+        <span className="text-xs font-semibold tabular-nums text-[#5E594F] dark:text-[#A9A396]">
           Interactive Quiz · {questions.length} questions
           {checked ? ` · Score: ${correctCount}/${questions.length}` : ''}
         </span>
@@ -497,9 +521,9 @@ function QuizWidget({ questions }: { questions: AssistantQuizQuestion[] }) {
 
 function AnswerReviewWidget({ review }: { review: AssistantAnswerReview }) {
   return (
-    <div className="mt-3 space-y-3 rounded-xl border border-[#DED4C3] bg-[#FBF8F2] p-4 dark:border-[#2E2C27] dark:bg-[#141310]">
+    <div className="mt-4 space-y-3 rounded-xl border border-[#DED4C3] bg-[#FCF9F4] p-4 dark:border-[#2E2C27] dark:bg-[#161512]">
       <div className="flex items-center justify-between border-b border-[#E5DDD0] pb-2.5 dark:border-[#2A2823]">
-        <span className="text-xs font-semibold uppercase tracking-wider text-[#5E594F] dark:text-[#A9A396]">
+        <span className="text-xs font-semibold text-[#5E594F] dark:text-[#A9A396]">
           Answer Review
         </span>
         <span className="font-display text-sm font-bold text-[#B85000] dark:text-[#FF9547]">
@@ -534,10 +558,10 @@ function AnswerReviewWidget({ review }: { review: AssistantAnswerReview }) {
       </div>
       {review.improvedAnswer && (
         <div className="rounded-lg border border-[#E5DDD0] bg-white p-3.5 dark:border-[#2A2823] dark:bg-[#1B1916]">
-          <div className="mb-1.5 text-xs font-semibold text-[#292723] dark:text-[#F5F0E6]">
+          <div className="mb-2 text-xs font-semibold text-[#292723] dark:text-[#F5F0E6]">
             Improved Model Answer
           </div>
-          <SafeMarkdownBlock content={review.improvedAnswer} />
+          <MarkdownMathContent content={review.improvedAnswer} allowWideTables={false} />
         </div>
       )}
     </div>
@@ -570,9 +594,9 @@ function ChecklistWidget({
   };
 
   return (
-    <div className="mt-3 rounded-xl border border-[#DED4C3] bg-[#FBF8F2] p-4 dark:border-[#2E2C27] dark:bg-[#141310]">
+    <div className="mt-4 rounded-xl border border-[#DED4C3] bg-[#FCF9F4] p-4 dark:border-[#2E2C27] dark:bg-[#161512]">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <span className="text-xs font-semibold text-[#5E594F] dark:text-[#A9A396]">
+        <span className="text-xs font-semibold tabular-nums text-[#5E594F] dark:text-[#A9A396]">
           Checklist · {Object.values(checked).filter(Boolean).length}/{items.length} done
         </span>
         {selectedChapter && (
@@ -609,7 +633,7 @@ function ChecklistWidget({
               {item.text}
             </span>
             {item.priority && (
-              <span className="shrink-0 text-[10px] font-semibold uppercase tracking-wide text-[#7A7469] dark:text-[#9D978B]">
+              <span className="shrink-0 text-[11px] font-medium text-[#7A7469] dark:text-[#9D978B]">
                 {item.priority}
               </span>
             )}
@@ -630,8 +654,8 @@ function StudyPlanWidget({
   onOpenChapter: (chapter: Chapter) => void;
 }) {
   return (
-    <div className="mt-3 space-y-2.5 rounded-xl border border-[#DED4C3] bg-[#FBF8F2] p-4 dark:border-[#2E2C27] dark:bg-[#141310]">
-      <div className="text-xs font-semibold text-[#5E594F] dark:text-[#A9A396]">
+    <div className="mt-4 space-y-2.5 rounded-xl border border-[#DED4C3] bg-[#FCF9F4] p-4 dark:border-[#2E2C27] dark:bg-[#161512]">
+      <div className="text-xs font-semibold tabular-nums text-[#5E594F] dark:text-[#A9A396]">
         Study Plan · {days.length} sessions
       </div>
       <div className="space-y-2">
@@ -653,7 +677,7 @@ function StudyPlanWidget({
                   </span>
                 </div>
                 <div className="flex items-center gap-2">
-                  <span className="text-[11px] font-medium text-[#7A7469] dark:text-[#9D978B]">
+                  <span className="text-[11px] font-medium tabular-nums text-[#7A7469] dark:text-[#9D978B]">
                     {day.durationMinutes} min
                   </span>
                   {ch && (
@@ -695,7 +719,7 @@ function RevisionSuggestionsWidget({
   onReviseChapter: (chapter: Chapter) => void;
 }) {
   return (
-    <div className="mt-3 space-y-2.5 rounded-xl border border-[#DED4C3] bg-[#FBF8F2] p-4 dark:border-[#2E2C27] dark:bg-[#141310]">
+    <div className="mt-4 space-y-2.5 rounded-xl border border-[#DED4C3] bg-[#FCF9F4] p-4 dark:border-[#2E2C27] dark:bg-[#161512]">
       <div className="text-xs font-semibold text-[#5E594F] dark:text-[#A9A396]">
         Revision Suggestions · Prioritised
       </div>
@@ -719,7 +743,7 @@ function RevisionSuggestionsWidget({
                     <span className="text-xs font-semibold text-[#171613] dark:text-[#F5F0E6]">
                       {item.chapterTitle}
                     </span>
-                    <span className={`text-[10px] font-bold uppercase tracking-wider ${priorityColor}`}>
+                    <span className={`text-[11px] font-semibold ${priorityColor}`}>
                       {item.priority} priority
                     </span>
                   </div>
@@ -872,6 +896,50 @@ export function AssistantView({
     [activeSubjects]
   );
 
+  // Per-user local fallback cache when Firestore assistant rules aren't published
+  const [localThreadsMap, setLocalThreadsMap] = useState<Record<string, LocalThreadEntry>>(() =>
+    loadLocalThreadsFromStorage(uid, workspaceId)
+  );
+  useEffect(() => {
+    setLocalThreadsMap(loadLocalThreadsFromStorage(uid, workspaceId));
+  }, [uid, workspaceId]);
+
+  const persistLocalThreadsMap = useCallback(
+    (updater: (prev: Record<string, LocalThreadEntry>) => Record<string, LocalThreadEntry>) => {
+      setLocalThreadsMap((prev) => {
+        const next = updater(prev);
+        try {
+          localStorage.setItem(getLocalThreadsStorageKey(uid, workspaceId), JSON.stringify(next));
+        } catch {
+          // ignore quota limits
+        }
+        return next;
+      });
+    },
+    [uid, workspaceId]
+  );
+
+  // Per-user persisted history sidebar open/closed state
+  const [historyOpen, setHistoryOpen] = useState<boolean>(() => loadSidebarPreference(uid));
+  useEffect(() => {
+    setHistoryOpen(loadSidebarPreference(uid));
+  }, [uid]);
+
+  const setAndPersistHistoryOpen = useCallback(
+    (next: boolean | ((prev: boolean) => boolean)) => {
+      setHistoryOpen((prev) => {
+        const value = typeof next === 'function' ? next(prev) : next;
+        try {
+          localStorage.setItem(getSidebarStorageKey(uid), String(value));
+        } catch {
+          // ignore
+        }
+        return value;
+      });
+    },
+    [uid]
+  );
+
   // Thread & message state
   const [activeThreadId, setActiveThreadId] = useState<string>(initialThreadId);
   const [messages, setMessages] = useState<AssistantMessageRecord[]>([]);
@@ -892,35 +960,63 @@ export function AssistantView({
   const [uploadedSources, setUploadedSources] = useState<AssistantContextSourcePayload[]>([]);
   const [uploadingFile, setUploadingFile] = useState(false);
 
-  // Composer state
+  // Composer & streaming state
   const [promptText, setPromptText] = useState('');
   const [questionText, setQuestionText] = useState('');
   const [studentAnswer, setStudentAnswer] = useState('');
   const [sending, setSending] = useState(false);
-  const [lastError, setLastError] = useState<string | null>(null);
-  const [lastFailedSend, setLastFailedSend] = useState<(() => void) | null>(null);
+  const [streamingMsgId, setStreamingMsgId] = useState<string | null>(null);
+  const [failedTurn, setFailedTurn] = useState<FailedTurnInfo | null>(null);
   const [saveBlockedWarning, setSaveBlockedWarning] = useState<string | null>(null);
 
-  // Left sidebar state
+  // History sidebar controls
   const [threadSearch, setThreadSearch] = useState('');
   const [threadSubjectFilter, setThreadSubjectFilter] = useState('');
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
-  const [confirmDeleteThread, setConfirmDeleteThread] = useState<AssistantThreadRecord | null>(null);
+  const [confirmDeleteThread, setConfirmDeleteThread] = useState<AssistantThreadRecord | null>(
+    null
+  );
   const [deletingThread, setDeletingThread] = useState(false);
 
-  // Mobile drawers
-  const [showThreadsMobile, setShowThreadsMobile] = useState(false);
-  const [showContextMobile, setShowContextMobile] = useState(false);
+  // Slide-over Context drawer & copy/save UI state
+  const [contextDrawerOpen, setContextDrawerOpen] = useState(false);
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const [savingStudioMsgId, setSavingStudioMsgId] = useState<string | null>(null);
+  const [showJumpToLatest, setShowJumpToLatest] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
+  const isNearBottomRef = useRef<boolean>(true);
+  const sendingRef = useRef<boolean>(false);
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const skipNextThreadLoadRef = useRef<string | null>(null);
+
+  // Merge Firestore threads with per-user local fallback threads
+  const mergedThreads = useMemo(() => {
+    const byId = new Map<string, { thread: AssistantThreadRecord; sortMs: number }>();
+    for (const entry of Object.values(localThreadsMap)) {
+      if (!entry?.thread || entry.thread.archived) continue;
+      byId.set(entry.thread.id, {
+        thread: entry.thread,
+        sortMs: entry.updatedMs || 0,
+      });
+    }
+    for (const t of threads) {
+      if (t.archived) continue;
+      byId.set(t.id, {
+        thread: t,
+        sortMs: getThreadTimestampMs(t),
+      });
+    }
+    return Array.from(byId.values());
+  }, [threads, localThreadsMap]);
 
   const activeThread = useMemo(
-    () => threads.find((t) => t.id === activeThreadId) ?? null,
-    [threads, activeThreadId]
+    () => mergedThreads.find((x) => x.thread.id === activeThreadId)?.thread ?? null,
+    [mergedThreads, activeThreadId]
   );
 
   // Sync incoming deep-link props
@@ -947,66 +1043,136 @@ export function AssistantView({
         prev.includes(initialResourceId) ? prev : [...prev, initialResourceId]
       );
     }
-  }, [initialSubjectId, initialChapterId, initialNoteId, initialResourceId, initialMode, initialThreadId, chaptersById]);
+  }, [
+    initialSubjectId,
+    initialChapterId,
+    initialNoteId,
+    initialResourceId,
+    initialMode,
+    initialThreadId,
+    chaptersById,
+  ]);
 
-  // Load messages when active thread changes
+  // Load messages when selecting an existing thread
   useEffect(() => {
     if (!activeThreadId) {
       setMessages([]);
+      setFailedTurn(null);
       return;
     }
+
+    if (skipNextThreadLoadRef.current === activeThreadId) {
+      skipNextThreadLoadRef.current = null;
+      return;
+    }
+
+    const localEntry = localThreadsMap[activeThreadId];
+    if (activeThreadId.startsWith('local-t-') && localEntry) {
+      setMessages(localEntry.messages);
+      setFailedTurn(null);
+      setMode(localEntry.thread.mode);
+      setSelectedSubjectId(localEntry.thread.subjectId || '');
+      setSelectedChapterId(localEntry.thread.chapterId || '');
+      setSelectedNoteIds(localEntry.thread.studioNoteIds || []);
+      setSelectedResourceIds(localEntry.thread.resourceIds || []);
+      return;
+    }
+
     let cancelled = false;
     setLoadingMessages(true);
-    setLastError(null);
+    setFailedTurn(null);
     loadAssistantMessages(uid, workspaceId, activeThreadId)
       .then((loaded) => {
-        if (!cancelled) {
-          setMessages(loaded);
-          const th = threads.find((t) => t.id === activeThreadId);
-          if (th) {
-            setMode(th.mode);
-            setSelectedSubjectId(th.subjectId || '');
-            setSelectedChapterId(th.chapterId || '');
-            setSelectedNoteIds(th.studioNoteIds || []);
-            setSelectedResourceIds(th.resourceIds || []);
-          }
+        if (cancelled) return;
+        setMessages(loaded);
+        const th = threads.find((t) => t.id === activeThreadId);
+        if (th) {
+          setMode(th.mode);
+          setSelectedSubjectId(th.subjectId || '');
+          setSelectedChapterId(th.chapterId || '');
+          setSelectedNoteIds(th.studioNoteIds || []);
+          setSelectedResourceIds(th.resourceIds || []);
         }
       })
       .catch((err) => {
         if (!cancelled) {
-          setLastError(err instanceof Error ? err.message : 'Could not load chat history.');
+          onToast(
+            err instanceof Error ? err.message : 'Could not load chat history.',
+            'error'
+          );
         }
       })
       .finally(() => {
         if (!cancelled) setLoadingMessages(false);
       });
+
     return () => {
       cancelled = true;
     };
   }, [uid, workspaceId, activeThreadId]);
 
-  useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages.length, sending]);
+  // Smart auto-scroll: only scroll when near bottom
+  const handleMessagesScroll = useCallback(() => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const near = distanceFromBottom < 96;
+    isNearBottomRef.current = near;
+    setShowJumpToLatest(!near && messages.length > 0);
+  }, [messages.length]);
 
-  const filteredThreads = useMemo(() => {
+  const scrollToLatest = useCallback((behavior: ScrollBehavior = 'smooth') => {
+    isNearBottomRef.current = true;
+    setShowJumpToLatest(false);
+    endRef.current?.scrollIntoView({ behavior });
+  }, []);
+
+  useEffect(() => {
+    if (isNearBottomRef.current) {
+      endRef.current?.scrollIntoView({ behavior: sending ? 'auto' : 'smooth' });
+    }
+  }, [messages, sending]);
+
+  // Auto-grow composer textarea up to ~160px
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+  }, [promptText]);
+
+  // Abort in-flight request if unmounted
+  useEffect(() => {
+    return () => {
+      abortControllerRef.current?.abort();
+    };
+  }, []);
+
+  const groupedThreads = useMemo(() => {
     const q = threadSearch.trim().toLowerCase();
-    return threads
-      .filter((t) => !t.archived)
-      .filter((t) => (!threadSubjectFilter ? true : t.subjectId === threadSubjectFilter))
-      .filter((t) => {
+    const filtered = mergedThreads
+      .filter(({ thread }) =>
+        !threadSubjectFilter ? true : thread.subjectId === threadSubjectFilter
+      )
+      .filter(({ thread }) => {
         if (!q) return true;
         return (
-          t.title.toLowerCase().includes(q) ||
-          t.lastMessagePreview.toLowerCase().includes(q)
+          thread.title.toLowerCase().includes(q) ||
+          thread.lastMessagePreview.toLowerCase().includes(q)
         );
       })
-      .sort((a, b) => {
-        const ta = a.updatedAt?.toMillis ? a.updatedAt.toMillis() : 0;
-        const tb = b.updatedAt?.toMillis ? b.updatedAt.toMillis() : 0;
-        return tb - ta;
-      });
-  }, [threads, threadSearch, threadSubjectFilter]);
+      .sort((a, b) => b.sortMs - a.sortMs);
+
+    const groups: { label: DateGroupLabel; items: { thread: AssistantThreadRecord; sortMs: number }[] }[] =
+      DATE_GROUP_ORDER.map((label) => ({ label, items: [] }));
+
+    for (const item of filtered) {
+      const grp = getDateGroupLabel(item.sortMs);
+      const bucket = groups.find((g) => g.label === grp);
+      if (bucket) bucket.items.push(item);
+    }
+    return groups.filter((g) => g.items.length > 0);
+  }, [mergedThreads, threadSearch, threadSubjectFilter]);
 
   const filteredChaptersForSubject = useMemo(() => {
     if (!selectedSubjectId) return activeChapters;
@@ -1061,14 +1227,24 @@ export function AssistantView({
   const hasSnapshotForMode =
     (mode === 'study_plans' || mode === 'revision_suggestions') &&
     (contextBundle.chapterSummary.length > 0 || contextBundle.subjectSummary.length > 0);
-  const aiUnavailable = aiStatus !== null && !aiStatus.gemini.configured && !aiStatus.openai.configured;
+  const aiUnavailable =
+    aiStatus !== null && !aiStatus.gemini.configured && !aiStatus.openai.configured;
+
+  const closeHistoryOnMobile = useCallback(() => {
+    if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+      setAndPersistHistoryOpen(false);
+    }
+  }, [setAndPersistHistoryOpen]);
 
   const startNewChat = useCallback(
     (overrideMode?: AssistantMode, keepContext = true) => {
+      abortControllerRef.current?.abort();
+      sendingRef.current = false;
+      setSending(false);
+      setStreamingMsgId(null);
       setActiveThreadId('');
       setMessages([]);
-      setLastError(null);
-      setLastFailedSend(null);
+      setFailedTurn(null);
       if (overrideMode) setMode(overrideMode);
       if (!keepContext) {
         setSelectedSubjectId('');
@@ -1077,9 +1253,10 @@ export function AssistantView({
         setSelectedResourceIds([]);
         setUploadedSources([]);
       }
-      setShowThreadsMobile(false);
+      closeHistoryOnMobile();
+      window.setTimeout(() => textareaRef.current?.focus(), 20);
     },
-    []
+    [closeHistoryOnMobile]
   );
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1133,25 +1310,202 @@ export function AssistantView({
     }
   };
 
-  const executeSend = async (customPrompt?: string, overrideMode?: AssistantMode) => {
-    const sendMode = overrideMode ?? mode;
-    const modeMeta = getAssistantModeMeta(sendMode);
-    const trimmedPrompt = (customPrompt ?? promptText).trim() || modeMeta.defaultPrompt;
+  const persistExchange = useCallback(
+    async (params: {
+      sendMode: AssistantMode;
+      userMsgId: string;
+      assistantMsgId: string;
+      userMsgRecord: AssistantMessageRecord;
+      assistantMsgRecord: AssistantMessageRecord;
+      uploadedMeta: AssistantUploadedFileMeta[];
+    }) => {
+      const {
+        sendMode,
+        userMsgId,
+        assistantMsgId,
+        userMsgRecord,
+        assistantMsgRecord,
+        uploadedMeta,
+      } = params;
+      const modeMeta = getAssistantModeMeta(sendMode);
+      const isCurrentlyLocalOnly = activeThreadId.startsWith('local-t-');
 
-    if (sendMode === 'answer_review' && !studentAnswer.trim() && !(customPrompt ?? promptText).trim()) {
-      setLastError('Paste your written answer before clicking Review.');
-      return;
-    }
-    if (sendMode !== 'answer_review' && !trimmedPrompt) {
-      setLastError('Type a question or choose a quick mode starter.');
-      return;
-    }
+      const saveLocalFallback = (threadIdToUse: string, titleToUse: string) => {
+        const nowMs = Date.now();
+        persistLocalThreadsMap((prev) => {
+          const existing = prev[threadIdToUse];
+          const prevMsgs = existing?.messages ?? messages.filter((m) => m.id !== userMsgId && m.id !== assistantMsgId);
+          const nextMsgs = [
+            ...prevMsgs,
+            { ...userMsgRecord, threadId: threadIdToUse },
+            { ...assistantMsgRecord, threadId: threadIdToUse },
+          ];
+          return {
+            ...prev,
+            [threadIdToUse]: {
+              thread: {
+                id: threadIdToUse,
+                ownerId: uid,
+                workspaceId,
+                title: titleToUse,
+                mode: sendMode,
+                subjectId: selectedSubjectId,
+                chapterId: selectedChapterId,
+                studioNoteIds: selectedNoteIds,
+                resourceIds: selectedResourceIds,
+                uploadedFiles: uploadedMeta,
+                lastGrounding: assistantMsgRecord.grounding,
+                messageCount: nextMsgs.length,
+                lastMessagePreview: assistantMsgRecord.content.slice(0, 120),
+                archived: false,
+              },
+              messages: nextMsgs,
+              updatedMs: nowMs,
+            },
+          };
+        });
+      };
 
-    setSending(true);
-    setLastError(null);
-    setLastFailedSend(null);
+      const autoTitle = (
+        selectedChapter
+          ? `${modeMeta.shortLabel}: ${selectedChapter.title}`
+          : selectedSubject
+            ? `${modeMeta.shortLabel}: ${selectedSubject.name}`
+            : userMsgRecord.content.replace(/[#>*_`]/g, ' ')
+      )
+        .trim()
+        .slice(0, 64) || `${modeMeta.shortLabel} Chat`;
 
-    try {
+      if (persistenceBlocked || isCurrentlyLocalOnly) {
+        const localId = isCurrentlyLocalOnly ? activeThreadId : `local-t-${Date.now()}`;
+        saveLocalFallback(localId, activeThread?.title || autoTitle);
+        if (!activeThreadId) {
+          skipNextThreadLoadRef.current = localId;
+          setActiveThreadId(localId);
+        }
+        return;
+      }
+
+      try {
+        let targetThreadId = activeThreadId;
+        let targetMessageCount = activeThread?.messageCount ?? messages.length;
+        let targetTitle = activeThread?.title ?? autoTitle;
+
+        if (!targetThreadId) {
+          targetTitle = autoTitle;
+          targetThreadId = await createAssistantThread(uid, workspaceId, {
+            title: targetTitle,
+            mode: sendMode,
+            subjectId: selectedSubjectId,
+            chapterId: selectedChapterId,
+            studioNoteIds: selectedNoteIds,
+            resourceIds: selectedResourceIds,
+            uploadedFiles: uploadedMeta,
+          });
+          targetMessageCount = 0;
+        }
+
+        const { userMsgId: savedUId, assistantMsgId: savedAId } = await appendAssistantExchange(
+          uid,
+          workspaceId,
+          { id: targetThreadId, messageCount: targetMessageCount, title: targetTitle },
+          {
+            mode: sendMode,
+            content: userMsgRecord.content,
+            sourcesUsed: userMsgRecord.sourcesUsed,
+          },
+          {
+            mode: sendMode,
+            content: assistantMsgRecord.content,
+            grounding: assistantMsgRecord.grounding || 'general',
+            sourcesUsed: assistantMsgRecord.sourcesUsed,
+            providerUsed: assistantMsgRecord.providerUsed || 'gemini',
+            modelUsed: assistantMsgRecord.modelUsed,
+            structuredJson: assistantMsgRecord.structuredJson,
+          },
+          {
+            subjectId: selectedSubjectId,
+            chapterId: selectedChapterId,
+            studioNoteIds: selectedNoteIds,
+            resourceIds: selectedResourceIds,
+            uploadedFiles: uploadedMeta,
+          }
+        );
+
+        if (!activeThreadId) {
+          skipNextThreadLoadRef.current = targetThreadId;
+          setActiveThreadId(targetThreadId);
+        }
+        setSaveBlockedWarning(null);
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === userMsgId
+              ? { ...m, id: savedUId, threadId: targetThreadId }
+              : m.id === assistantMsgId
+                ? { ...m, id: savedAId, threadId: targetThreadId }
+                : m
+          )
+        );
+      } catch (persistErr) {
+        const rawMsg = persistErr instanceof Error ? persistErr.message : String(persistErr);
+        const isPerm = /permission|insufficient/i.test(rawMsg);
+        const localId = activeThreadId || `local-t-${Date.now()}`;
+        saveLocalFallback(localId, activeThread?.title || autoTitle);
+        if (!activeThreadId) {
+          skipNextThreadLoadRef.current = localId;
+          setActiveThreadId(localId);
+        }
+        setSaveBlockedWarning(
+          isPerm
+            ? "Saved locally on this device. Cloud sync requires publishing the updated firestore.rules for assistantThreads/assistantMessages in trygradly."
+            : `Saved locally on this device (cloud save failed: ${rawMsg}).`
+        );
+      }
+    },
+    [
+      activeThreadId,
+      activeThread,
+      messages,
+      persistenceBlocked,
+      persistLocalThreadsMap,
+      selectedChapter,
+      selectedChapterId,
+      selectedNoteIds,
+      selectedResourceIds,
+      selectedSubject,
+      selectedSubjectId,
+      uid,
+      workspaceId,
+    ]
+  );
+
+  const runStreamTurn = useCallback(
+    async (opts: {
+      sendMode: AssistantMode;
+      trimmedPrompt: string;
+      qText: string;
+      sAnswer: string;
+      userDisplayContent: string;
+      tempUserMsgId: string;
+      historySnapshot: { role: 'user' | 'assistant'; content: string }[];
+      reuseExistingUserMsg: boolean;
+    }) => {
+      if (sendingRef.current) return;
+      sendingRef.current = true;
+      setSending(true);
+      setFailedTurn(null);
+
+      const {
+        sendMode,
+        trimmedPrompt,
+        qText,
+        sAnswer,
+        userDisplayContent,
+        tempUserMsgId,
+        historySnapshot,
+        reuseExistingUserMsg,
+      } = opts;
+
       const bundle = buildAssistantContextBundle({
         subjects: activeSubjects,
         chapters: activeChapters,
@@ -1170,55 +1524,9 @@ export function AssistantView({
         kind: s.mimeType?.startsWith('image/') ? 'image' : 'file',
       }));
 
-      const apiRes = await askAssistantWithAi({
-        provider: aiSettings?.preferredProvider ?? 'auto',
-        taskMode: 'standard',
-        geminiModel: aiSettings?.geminiModel || 'gemini-3.8-flash',
-        geminiLiteModel: aiSettings?.geminiLiteModel || 'gemini-3.5-flash-lite',
-        openaiModel: aiSettings?.openaiModel || 'gpt-4o-mini',
-        paidCallConsentGranted: Boolean(aiSettings?.paidCallConsentGranted),
-        userDailyLimit: aiSettings?.dailyRequestLimit || 30,
-        mode: sendMode,
-        groundingMode,
-        language,
-        prompt: trimmedPrompt,
-        questionText: sendMode === 'answer_review' ? questionText.trim() : undefined,
-        studentAnswer: sendMode === 'answer_review' ? studentAnswer.trim() : undefined,
-        subjectSummary: bundle.subjectSummary,
-        chapterSummary: bundle.chapterSummary,
-        sources: bundle.sources.map((s) => ({
-          kind: s.kind,
-          id: s.id,
-          label: s.label,
-          text: s.text,
-          imageDataUrl: s.imageDataUrl,
-          mimeType: s.mimeType,
-        })),
-        history: messages.slice(-10).map((m) => ({
-          role: m.role,
-          content: m.content.slice(0, 1200),
-        })),
-      });
-
-      const userDisplayContent =
-        sendMode === 'answer_review'
-          ? [
-              questionText.trim() ? `**Question:** ${questionText.trim()}` : '',
-              studentAnswer.trim() ? `**My Answer:**\n${studentAnswer.trim()}` : '',
-              (customPrompt ?? promptText).trim()
-                ? `**Notes:** ${(customPrompt ?? promptText).trim()}`
-                : '',
-            ]
-              .filter(Boolean)
-              .join('\n\n')
-          : trimmedPrompt;
-
-      const structuredJson = apiRes.structured ? JSON.stringify(apiRes.structured) : '';
-      const tempUserMsgId = `local-u-${Date.now()}`;
-      const tempAssistantMsgId = `local-a-${Date.now()}`;
       const localThreadId = activeThreadId || `local-t-${Date.now()}`;
+      const tempAssistantMsgId = `local-a-${Date.now()}`;
 
-      // Show the AI reply immediately so a Firestore save issue never discards a generated answer.
       const userMsgRecord: AssistantMessageRecord = {
         id: tempUserMsgId,
         ownerId: uid,
@@ -1233,149 +1541,323 @@ export function AssistantView({
         modelUsed: '',
         structuredJson: '',
       };
-      const assistantMsgRecord: AssistantMessageRecord = {
+
+      const placeholderAssistantRecord: AssistantMessageRecord = {
         id: tempAssistantMsgId,
         ownerId: uid,
         workspaceId,
         threadId: localThreadId,
         role: 'assistant',
         mode: sendMode,
-        content: apiRes.content,
-        grounding: apiRes.grounding,
-        sourcesUsed: apiRes.sourcesUsed,
-        providerUsed: apiRes.providerUsed,
-        modelUsed: apiRes.modelUsed,
-        structuredJson,
+        content: '',
+        grounding: '',
+        sourcesUsed: bundle.sourceRefs,
+        providerUsed: '',
+        modelUsed: '',
+        structuredJson: '',
       };
 
-      setMessages((prev) => [...prev, userMsgRecord, assistantMsgRecord]);
-      setPromptText('');
+      setStreamingMsgId(tempAssistantMsgId);
+      isNearBottomRef.current = true;
+      setShowJumpToLatest(false);
+
+      setMessages((prev) => {
+        if (reuseExistingUserMsg) {
+          return [...prev, placeholderAssistantRecord];
+        }
+        return [...prev, userMsgRecord, placeholderAssistantRecord];
+      });
+
+      const abortController = new AbortController();
+      abortControllerRef.current = abortController;
+      let streamedRaw = '';
+
+      try {
+        const apiRes = await askAssistantStreamWithAi(
+          {
+            provider: aiSettings?.preferredProvider ?? 'auto',
+            taskMode: 'standard',
+            geminiModel: aiSettings?.geminiModel || 'gemini-3.8-flash',
+            geminiLiteModel: aiSettings?.geminiLiteModel || 'gemini-3.5-flash-lite',
+            openaiModel: aiSettings?.openaiModel || 'gpt-4o-mini',
+            paidCallConsentGranted: Boolean(aiSettings?.paidCallConsentGranted),
+            userDailyLimit: aiSettings?.dailyRequestLimit || 30,
+            mode: sendMode,
+            groundingMode,
+            language,
+            prompt: trimmedPrompt,
+            questionText: sendMode === 'answer_review' ? qText : undefined,
+            studentAnswer: sendMode === 'answer_review' ? sAnswer : undefined,
+            subjectSummary: bundle.subjectSummary,
+            chapterSummary: bundle.chapterSummary,
+            sources: bundle.sources.map((s) => ({
+              kind: s.kind,
+              id: s.id,
+              label: s.label,
+              text: s.text,
+              imageDataUrl: s.imageDataUrl,
+              mimeType: s.mimeType,
+            })),
+            history: historySnapshot,
+          },
+          {
+            onDelta: (chunk) => {
+              streamedRaw += chunk;
+              const visible = stripStreamingMarkers(streamedRaw);
+              setMessages((prev) =>
+                prev.map((m) =>
+                  m.id === tempAssistantMsgId ? { ...m, content: visible } : m
+                )
+              );
+            },
+          },
+          abortController.signal
+        );
+
+        const structuredJson = apiRes.structured ? JSON.stringify(apiRes.structured) : '';
+        const finalAssistantRecord: AssistantMessageRecord = {
+          id: tempAssistantMsgId,
+          ownerId: uid,
+          workspaceId,
+          threadId: localThreadId,
+          role: 'assistant',
+          mode: sendMode,
+          content: apiRes.content,
+          grounding: apiRes.grounding,
+          sourcesUsed: apiRes.sourcesUsed,
+          providerUsed: apiRes.providerUsed,
+          modelUsed: apiRes.modelUsed,
+          structuredJson,
+        };
+
+        setMessages((prev) =>
+          prev.map((m) => (m.id === tempAssistantMsgId ? finalAssistantRecord : m))
+        );
+        setStreamingMsgId(null);
+
+        void persistExchange({
+          sendMode,
+          userMsgId: tempUserMsgId,
+          assistantMsgId: tempAssistantMsgId,
+          userMsgRecord,
+          assistantMsgRecord: finalAssistantRecord,
+          uploadedMeta,
+        });
+
+        const today = new Date().toISOString().slice(0, 10);
+        const nextRequestsToday =
+          aiSettings?.usageDate === today ? (aiSettings.requestsToday || 0) + 1 : 1;
+        void updateUserAiSettings(uid, {
+          usageDate: today,
+          requestsToday: nextRequestsToday,
+          totalRequests: (aiSettings?.totalRequests || 0) + 1,
+        }).catch(() => {});
+      } catch (err) {
+        const isAbort =
+          abortController.signal.aborted ||
+          (err instanceof DOMException && err.name === 'AbortError');
+        const partialVisible = stripStreamingMarkers(streamedRaw);
+
+        if (isAbort && partialVisible.trim()) {
+          const partialRecord: AssistantMessageRecord = {
+            ...placeholderAssistantRecord,
+            content: `${partialVisible}\n\n*(Stopped)*`,
+            grounding: bundle.sources.length > 0 ? 'mixed' : 'general',
+          };
+          setMessages((prev) =>
+            prev.map((m) => (m.id === tempAssistantMsgId ? partialRecord : m))
+          );
+          setStreamingMsgId(null);
+          void persistExchange({
+            sendMode,
+            userMsgId: tempUserMsgId,
+            assistantMsgId: tempAssistantMsgId,
+            userMsgRecord,
+            assistantMsgRecord: partialRecord,
+            uploadedMeta,
+          });
+        } else {
+          // Remove empty placeholder assistant message, keep user message in chat with error + Retry
+          setMessages((prev) => prev.filter((m) => m.id !== tempAssistantMsgId));
+          setStreamingMsgId(null);
+          const errorMessage = isAbort
+            ? 'Generation stopped before a reply started.'
+            : err instanceof StudioAiApiError
+              ? err.message
+              : err instanceof Error
+                ? err.message
+                : 'Could not reach the AI Assistant.';
+          setFailedTurn({
+            tempUserMsgId,
+            errorMessage,
+            prompt: trimmedPrompt,
+            mode: sendMode,
+            questionText: qText,
+            studentAnswer: sAnswer,
+            historySnapshot,
+            userDisplayContent,
+            userSourceRefs: bundle.sourceRefs,
+          });
+        }
+      } finally {
+        abortControllerRef.current = null;
+        sendingRef.current = false;
+        setSending(false);
+        setStreamingMsgId(null);
+      }
+    },
+    [
+      activeChapters,
+      activeNotes,
+      activeResources,
+      activeSubjects,
+      activeThreadId,
+      aiSettings,
+      groundingMode,
+      language,
+      persistExchange,
+      selectedChapterId,
+      selectedNoteIds,
+      selectedResourceIds,
+      selectedSubjectId,
+      topics,
+      uid,
+      uploadedSources,
+      workspaceId,
+    ]
+  );
+
+  const executeSend = useCallback(
+    (customPrompt?: string, overrideMode?: AssistantMode) => {
+      if (sendingRef.current) return;
+
+      const sendMode = overrideMode ?? mode;
+      const modeMeta = getAssistantModeMeta(sendMode);
+      const rawInput = customPrompt ?? promptText;
+      const trimmedPrompt = rawInput.trim() || modeMeta.defaultPrompt;
+
+      if (sendMode === 'answer_review' && !studentAnswer.trim() && !rawInput.trim()) {
+        onToast('Paste your written answer before clicking Review.', 'error');
+        return;
+      }
+      if (sendMode !== 'answer_review' && !trimmedPrompt) {
+        onToast('Type a question or choose a quick mode starter.', 'error');
+        return;
+      }
+
+      const qText = questionText.trim();
+      const sAnswer = studentAnswer.trim();
+      const userDisplayContent =
+        sendMode === 'answer_review'
+          ? [
+              qText ? `**Question:** ${qText}` : '',
+              sAnswer ? `**My Answer:**\n${sAnswer}` : '',
+              rawInput.trim() ? `**Notes:** ${rawInput.trim()}` : '',
+            ]
+              .filter(Boolean)
+              .join('\n\n')
+          : trimmedPrompt;
+
+      const historySnapshot = messages
+        .filter((m) => m.content.trim().length > 0)
+        .slice(-10)
+        .map((m) => ({
+          role: m.role,
+          content: m.content.slice(0, 1200),
+        }));
+
+      // Clear input immediately before streaming starts
+      if (customPrompt === undefined) {
+        setPromptText('');
+        if (textareaRef.current) {
+          textareaRef.current.style.height = 'auto';
+        }
+      }
       if (sendMode === 'answer_review') {
         setQuestionText('');
         setStudentAnswer('');
       }
 
-      // Persist thread & exchange to Firestore independently
-      try {
-        let targetThreadId = activeThreadId;
-        let targetMessageCount = activeThread?.messageCount ?? messages.length;
-        let targetTitle = activeThread?.title ?? '';
-
-        if (!targetThreadId) {
-          const autoTitle = (
-            selectedChapter
-              ? `${modeMeta.shortLabel}: ${selectedChapter.title}`
-              : selectedSubject
-                ? `${modeMeta.shortLabel}: ${selectedSubject.name}`
-                : userDisplayContent.replace(/[#>*_`]/g, ' ')
-          )
-            .trim()
-            .slice(0, 64);
-          targetTitle = autoTitle || `${modeMeta.shortLabel} Chat`;
-          targetThreadId = await createAssistantThread(uid, workspaceId, {
-            title: targetTitle,
-            mode: sendMode,
-            subjectId: selectedSubjectId,
-            chapterId: selectedChapterId,
-            studioNoteIds: selectedNoteIds,
-            resourceIds: selectedResourceIds,
-            uploadedFiles: uploadedMeta,
-          });
-          targetMessageCount = 0;
-        }
-
-        const { userMsgId, assistantMsgId } = await appendAssistantExchange(
-          uid,
-          workspaceId,
-          { id: targetThreadId, messageCount: targetMessageCount, title: targetTitle },
-          {
-            mode: sendMode,
-            content: userDisplayContent,
-            sourcesUsed: bundle.sourceRefs,
-          },
-          {
-            mode: sendMode,
-            content: apiRes.content,
-            grounding: apiRes.grounding,
-            sourcesUsed: apiRes.sourcesUsed,
-            providerUsed: apiRes.providerUsed,
-            modelUsed: apiRes.modelUsed,
-            structuredJson,
-          },
-          {
-            subjectId: selectedSubjectId,
-            chapterId: selectedChapterId,
-            studioNoteIds: selectedNoteIds,
-            resourceIds: selectedResourceIds,
-            uploadedFiles: uploadedMeta,
-          }
-        );
-
-        if (!activeThreadId) {
-          setActiveThreadId(targetThreadId);
-        }
-        setSaveBlockedWarning(null);
-        setMessages((prev) =>
-          prev.map((m) =>
-            m.id === tempUserMsgId
-              ? { ...m, id: userMsgId, threadId: targetThreadId }
-              : m.id === tempAssistantMsgId
-                ? { ...m, id: assistantMsgId, threadId: targetThreadId }
-                : m
-          )
-        );
-      } catch (persistErr) {
-        const rawMsg = persistErr instanceof Error ? persistErr.message : String(persistErr);
-        const isPerm = /permission|insufficient/i.test(rawMsg);
-        setSaveBlockedWarning(
-          isPerm
-            ? "Reply generated, but chat history couldn't be saved yet because Firestore rules for assistantThreads/assistantMessages aren't published in trygradly."
-            : `Reply generated, but saving chat history failed: ${rawMsg}`
-        );
-      }
-
-      const today = new Date().toISOString().slice(0, 10);
-      const nextRequestsToday =
-        aiSettings?.usageDate === today ? (aiSettings.requestsToday || 0) + 1 : 1;
-      void updateUserAiSettings(uid, {
-        usageDate: today,
-        requestsToday: nextRequestsToday,
-        totalRequests: (aiSettings?.totalRequests || 0) + 1,
-      }).catch(() => {});
-    } catch (err) {
-      const msg =
-        err instanceof StudioAiApiError
-          ? err.message
-          : err instanceof Error
-            ? err.message
-            : 'Could not reach the AI Assistant.';
-      setLastError(msg);
-      setLastFailedSend(() => () => {
-        void executeSend(customPrompt, overrideMode);
+      const tempUserMsgId = `local-u-${Date.now()}`;
+      void runStreamTurn({
+        sendMode,
+        trimmedPrompt,
+        qText,
+        sAnswer,
+        userDisplayContent,
+        tempUserMsgId,
+        historySnapshot,
+        reuseExistingUserMsg: false,
       });
-    } finally {
-      setSending(false);
-    }
-  };
+    },
+    [mode, messages, onToast, promptText, questionText, runStreamTurn, studentAnswer]
+  );
+
+  const handleRetryFailedTurn = useCallback(() => {
+    if (!failedTurn || sendingRef.current) return;
+    const snap = failedTurn;
+    void runStreamTurn({
+      sendMode: snap.mode,
+      trimmedPrompt: snap.prompt,
+      qText: snap.questionText ?? '',
+      sAnswer: snap.studentAnswer ?? '',
+      userDisplayContent: snap.userDisplayContent,
+      tempUserMsgId: snap.tempUserMsgId,
+      historySnapshot: snap.historySnapshot,
+      reuseExistingUserMsg: true,
+    });
+  }, [failedTurn, runStreamTurn]);
+
+  const handleStopGenerating = useCallback(() => {
+    abortControllerRef.current?.abort();
+  }, []);
 
   const handleRenameThread = async (threadId: string) => {
     const clean = renameDraft.trim();
     setRenamingId(null);
     if (!clean) return;
-    try {
-      await updateAssistantThread(threadId, { title: clean });
-      onToast('Chat renamed.', 'success');
-    } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Rename failed.', 'error');
+
+    if (threadId.startsWith('local-t-') || localThreadsMap[threadId]) {
+      persistLocalThreadsMap((prev) => {
+        const existing = prev[threadId];
+        if (!existing) return prev;
+        return {
+          ...prev,
+          [threadId]: {
+            ...existing,
+            thread: { ...existing.thread, title: clean },
+          },
+        };
+      });
     }
+
+    if (!threadId.startsWith('local-t-')) {
+      try {
+        await updateAssistantThread(threadId, { title: clean });
+      } catch (err) {
+        onToast(err instanceof Error ? err.message : 'Rename failed.', 'error');
+        return;
+      }
+    }
+    onToast('Chat renamed.', 'success');
   };
 
   const handleConfirmDeleteThread = async () => {
     if (!confirmDeleteThread) return;
     setDeletingThread(true);
+    const target = confirmDeleteThread;
     try {
-      await deleteAssistantThread(uid, workspaceId, confirmDeleteThread);
-      if (activeThreadId === confirmDeleteThread.id) {
+      if (localThreadsMap[target.id]) {
+        persistLocalThreadsMap((prev) => {
+          const next = { ...prev };
+          delete next[target.id];
+          return next;
+        });
+      }
+      if (!target.id.startsWith('local-t-')) {
+        await deleteAssistantThread(uid, workspaceId, target);
+      }
+      if (activeThreadId === target.id) {
         startNewChat();
       }
       setConfirmDeleteThread(null);
@@ -1391,7 +1873,7 @@ export function AssistantView({
     try {
       await navigator.clipboard.writeText(buildPlainTextFromStructured(msg));
       setCopiedMsgId(msg.id);
-      setTimeout(() => setCopiedMsgId(null), 1600);
+      window.setTimeout(() => setCopiedMsgId(null), 1600);
     } catch {
       onToast('Could not copy to clipboard.', 'error');
     }
@@ -1439,24 +1921,27 @@ export function AssistantView({
 
   const renderThreadsPanel = () => (
     <div className="flex h-full flex-col bg-[#FCF9F4] dark:bg-[#151411]">
-      <div className="flex items-center justify-between border-b border-[#E3DACB] px-3.5 py-3 dark:border-[#292723]">
-        <div className="flex items-center gap-2">
-          <Sparkles className="h-4 w-4 text-[#FF6A00]" />
-          <span className="font-display text-sm font-bold text-[#171613] dark:text-[#F5F0E6]">
-            Saved Chats
-          </span>
-        </div>
+      <div className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-[#DDD4C3] px-3.5 dark:border-[#2F2C27]">
         <button
           type="button"
           onClick={() => startNewChat()}
-          className="inline-flex items-center gap-1 rounded-lg bg-[#FF6A00] px-2.5 py-1.5 text-xs font-semibold text-[#292723] transition hover:bg-[#ff7a1a]"
+          className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#FF6A00] px-3 py-2 text-xs font-semibold text-[#292723] transition hover:bg-[#e55f00] whitespace-nowrap"
         >
-          <Plus className="h-3.5 w-3.5" />
-          New
+          <Plus className="h-4 w-4 shrink-0" />
+          New chat
+        </button>
+        <button
+          type="button"
+          onClick={() => setAndPersistHistoryOpen(false)}
+          aria-label="Close chat history"
+          title="Close chat history"
+          className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#DDD4C3] text-[#5E594F] transition hover:bg-[#EAE2D3] hover:text-[#292723] dark:border-[#2F2C27] dark:text-[#A9A193] dark:hover:bg-[#23211C] dark:hover:text-[#F5F0E6]"
+        >
+          <PanelLeftClose className="h-4 w-4" />
         </button>
       </div>
 
-      <div className="space-y-2 border-b border-[#E3DACB] p-3 dark:border-[#292723]">
+      <div className="shrink-0 space-y-2 border-b border-[#DDD4C3] p-3 dark:border-[#2F2C27]">
         <div className="relative">
           <Search className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-[#8A8478]" />
           <input
@@ -1464,13 +1949,25 @@ export function AssistantView({
             value={threadSearch}
             onChange={(e) => setThreadSearch(e.target.value)}
             placeholder="Search chats…"
-            className="w-full rounded-lg border border-[#DED4C3] bg-white py-1.5 pl-8 pr-2.5 text-xs text-[#292723] outline-none focus:border-[#FF6A00] dark:border-[#32302B] dark:bg-[#1C1A16] dark:text-[#F5F0E6]"
+            aria-label="Search chats"
+            className="w-full rounded-lg border border-[#DDD4C3] bg-white py-1.5 pl-8 pr-7 text-xs text-[#292723] outline-none focus:border-[#FF6A00] dark:border-[#32302B] dark:bg-[#1C1A16] dark:text-[#F5F0E6]"
           />
+          {threadSearch && (
+            <button
+              type="button"
+              onClick={() => setThreadSearch('')}
+              aria-label="Clear search"
+              className="absolute right-2 top-2 text-[#8A8478] hover:text-[#292723] dark:hover:text-[#F5F0E6]"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
         </div>
         <select
           value={threadSubjectFilter}
           onChange={(e) => setThreadSubjectFilter(e.target.value)}
-          className="w-full rounded-lg border border-[#DED4C3] bg-white px-2.5 py-1.5 text-xs text-[#292723] outline-none focus:border-[#FF6A00] dark:border-[#32302B] dark:bg-[#1C1A16] dark:text-[#F5F0E6]"
+          aria-label="Filter chats by subject"
+          className="w-full rounded-lg border border-[#DDD4C3] bg-white px-2.5 py-1.5 text-xs text-[#292723] outline-none focus:border-[#FF6A00] dark:border-[#32302B] dark:bg-[#1C1A16] dark:text-[#F5F0E6]"
         >
           <option value="">All subjects</option>
           {activeSubjects.map((s) => (
@@ -1481,105 +1978,110 @@ export function AssistantView({
         </select>
       </div>
 
-      <div className="flex-1 space-y-1 overflow-y-auto p-2.5">
-        {filteredThreads.length === 0 ? (
-          <div className="px-3 py-8 text-center text-xs text-[#7A7469] dark:text-[#9D978B]">
-            No saved chats yet. Pick a mode and ask your first question.
+      <div className="flex-1 space-y-4 overflow-y-auto p-2.5">
+        {groupedThreads.length === 0 ? (
+          <div className="px-3 py-10 text-center text-xs leading-relaxed text-[#7A7469] dark:text-[#9D978B]">
+            {threadSearch || threadSubjectFilter
+              ? 'No chats match your filter.'
+              : 'No previous chats yet. Ask a question to start your history.'}
           </div>
         ) : (
-          filteredThreads.map((t) => {
-            const isActive = t.id === activeThreadId;
-            const subj = t.subjectId ? subjectsById.get(t.subjectId) : undefined;
-            const ch = t.chapterId ? chaptersById.get(t.chapterId) : undefined;
-            const gMeta = t.lastGrounding ? getGroundingLabel(t.lastGrounding) : null;
-            return (
-              <div
-                key={t.id}
-                className={`group rounded-lg border px-2.5 py-2 transition ${
-                  isActive
-                    ? 'border-[#FF6A00] bg-[#FFF4EB] dark:border-[#FF6A00] dark:bg-[#2B1D13]'
-                    : 'border-transparent hover:border-[#DED4C3] hover:bg-white dark:hover:border-[#2E2C27] dark:hover:bg-[#1C1A16]'
-                }`}
-              >
-                {renamingId === t.id ? (
-                  <div className="flex items-center gap-1">
-                    <input
-                      autoFocus
-                      type="text"
-                      value={renameDraft}
-                      onChange={(e) => setRenameDraft(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') void handleRenameThread(t.id);
-                        if (e.key === 'Escape') setRenamingId(null);
-                      }}
-                      className="min-w-0 flex-1 rounded border border-[#FF6A00] bg-white px-2 py-1 text-xs dark:bg-[#141310] dark:text-[#F5F0E6]"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => void handleRenameThread(t.id)}
-                      className="rounded p-1 text-emerald-700 hover:bg-emerald-50 dark:text-emerald-300"
-                    >
-                      <Check className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                ) : (
-                  <>
-                    <div className="flex items-start justify-between gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setActiveThreadId(t.id);
-                          setShowThreadsMobile(false);
-                        }}
-                        className="min-w-0 flex-1 text-left"
-                      >
-                        <div className="truncate text-xs font-semibold text-[#171613] dark:text-[#F5F0E6]">
-                          {t.title}
-                        </div>
-                        <div className="mt-0.5 line-clamp-1 text-[11px] text-[#7A7469] dark:text-[#9D978B]">
-                          {t.lastMessagePreview || getAssistantModeMeta(t.mode).label}
-                        </div>
-                      </button>
-                      <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition group-hover:opacity-100">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setRenamingId(t.id);
-                            setRenameDraft(t.title);
+          groupedThreads.map((group) => (
+            <div key={group.label} className="space-y-1">
+              <div className="px-2 py-1 text-[11px] font-semibold text-[#7A7469] dark:text-[#9D978B]">
+                {group.label}
+              </div>
+              {group.items.map(({ thread: t }) => {
+                const isActive = t.id === activeThreadId;
+                const subj = t.subjectId ? subjectsById.get(t.subjectId) : undefined;
+                const ch = t.chapterId ? chaptersById.get(t.chapterId) : undefined;
+                return (
+                  <div
+                    key={t.id}
+                    className={`group rounded-xl border px-2.5 py-2 transition ${
+                      isActive
+                        ? 'border-[#FF6A00] bg-[#FFF4EB] dark:border-[#FF6A00] dark:bg-[#2B1D13]'
+                        : 'border-transparent hover:border-[#DDD4C3] hover:bg-white dark:hover:border-[#2F2C27] dark:hover:bg-[#1C1A16]'
+                    }`}
+                  >
+                    {renamingId === t.id ? (
+                      <div className="flex items-center gap-1">
+                        <input
+                          autoFocus
+                          type="text"
+                          value={renameDraft}
+                          onChange={(e) => setRenameDraft(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') void handleRenameThread(t.id);
+                            if (e.key === 'Escape') setRenamingId(null);
                           }}
-                          title="Rename chat"
-                          className="rounded p-1 text-[#7A7469] hover:text-[#292723] dark:hover:text-[#F5F0E6]"
-                        >
-                          <Pencil className="h-3 w-3" />
-                        </button>
+                          className="min-w-0 flex-1 rounded border border-[#FF6A00] bg-white px-2 py-1 text-xs text-[#292723] outline-none dark:bg-[#141310] dark:text-[#F5F0E6]"
+                        />
                         <button
                           type="button"
-                          onClick={() => setConfirmDeleteThread(t)}
-                          title="Delete chat"
-                          className="rounded p-1 text-[#7A7469] hover:text-rose-600 dark:hover:text-rose-400"
+                          onClick={() => void handleRenameThread(t.id)}
+                          aria-label="Save title"
+                          className="rounded p-1 text-emerald-700 hover:bg-emerald-50 dark:text-emerald-300"
                         >
-                          <Trash2 className="h-3 w-3" />
+                          <Check className="h-3.5 w-3.5" />
                         </button>
                       </div>
-                    </div>
-                    <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-[#7A7469] dark:text-[#9D978B]">
-                      {gMeta && (
-                        <span className="font-medium text-[#B85000] dark:text-[#FF9547]">
-                          {gMeta.label}
-                        </span>
-                      )}
-                      <span>{t.messageCount} msgs</span>
-                      {subj && <span>· {subj.shortCode || subj.name}</span>}
-                      {ch && <span className="truncate">· {ch.title}</span>}
-                      {t.updatedAt && (
-                        <span>· {formatShortDate(t.updatedAt.toMillis?.())}</span>
-                      )}
-                    </div>
-                  </>
-                )}
-              </div>
-            );
-          })
+                    ) : (
+                      <>
+                        <div className="flex items-start justify-between gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setActiveThreadId(t.id);
+                              closeHistoryOnMobile();
+                            }}
+                            className="min-w-0 flex-1 text-left"
+                          >
+                            <div className="truncate text-[13px] font-semibold text-[#171613] dark:text-[#F5F0E6]">
+                              {t.title}
+                            </div>
+                            <div className="mt-0.5 line-clamp-1 text-[11px] text-[#7A7469] dark:text-[#9D978B]">
+                              {t.lastMessagePreview || getAssistantModeMeta(t.mode).label}
+                            </div>
+                          </button>
+                          <div className="flex shrink-0 items-center gap-0.5 opacity-100 transition sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setRenamingId(t.id);
+                                setRenameDraft(t.title);
+                              }}
+                              aria-label="Rename chat"
+                              title="Rename chat"
+                              className="rounded p-1 text-[#7A7469] hover:text-[#292723] dark:hover:text-[#F5F0E6]"
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteThread(t)}
+                              aria-label="Delete chat"
+                              title="Delete chat"
+                              className="rounded p-1 text-[#7A7469] hover:text-rose-600 dark:hover:text-rose-400"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                        {(subj || ch) && (
+                          <div className="mt-1 truncate text-[11px] text-[#7A7469] dark:text-[#9D978B]">
+                            {subj ? subj.shortCode || subj.name : ''}
+                            {subj && ch ? ' · ' : ''}
+                            {ch ? ch.title : ''}
+                          </div>
+                        )}
+                      </>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          ))
         )}
       </div>
     </div>
@@ -1587,52 +2089,51 @@ export function AssistantView({
 
   const renderContextPanel = () => (
     <div className="flex h-full flex-col bg-[#FCF9F4] dark:bg-[#151411]">
-      <div className="flex items-center justify-between border-b border-[#E3DACB] px-3.5 py-3 dark:border-[#292723]">
+      <div className="flex h-14 shrink-0 items-center justify-between border-b border-[#DDD4C3] px-4 dark:border-[#2F2C27]">
         <div className="flex items-center gap-2">
           <BookOpen className="h-4 w-4 text-[#FF6A00]" />
           <span className="font-display text-sm font-bold text-[#171613] dark:text-[#F5F0E6]">
-            Study Context
+            Study Context & Settings
           </span>
         </div>
         <button
           type="button"
-          onClick={() => setShowContextMobile(false)}
-          className="rounded p-1 text-[#7A7469] lg:hidden"
+          onClick={() => setContextDrawerOpen(false)}
+          aria-label="Close context panel"
+          className="rounded-lg p-1.5 text-[#7A7469] hover:bg-[#EAE2D3] hover:text-[#292723] dark:hover:bg-[#23211C] dark:hover:text-[#F5F0E6]"
         >
           <X className="h-4 w-4" />
         </button>
       </div>
 
-      <div className="flex-1 space-y-4 overflow-y-auto p-3.5 text-xs">
-        {/* Grounding control */}
+      <div className="flex-1 space-y-4 overflow-y-auto p-4 text-xs">
         <div className="space-y-1.5">
-          <label className="text-[11px] font-semibold uppercase tracking-wider text-[#6A6459] dark:text-[#A09A8E]">
+          <label className="text-[11px] font-semibold text-[#6A6459] dark:text-[#A09A8E]">
             Source Grounding
           </label>
           <select
             value={groundingMode}
             onChange={(e) => setGroundingMode(e.target.value as AssistantGroundingMode)}
-            className="w-full rounded-lg border border-[#DED4C3] bg-white px-2.5 py-2 text-xs text-[#292723] outline-none focus:border-[#FF6A00] dark:border-[#32302B] dark:bg-[#1C1A16] dark:text-[#F5F0E6]"
+            className="w-full rounded-lg border border-[#DDD4C3] bg-white px-2.5 py-2 text-xs text-[#292723] outline-none focus:border-[#FF6A00] dark:border-[#32302B] dark:bg-[#1C1A16] dark:text-[#F5F0E6]"
           >
             <option value="auto">Auto (source + general)</option>
             <option value="source_only">Strict source only</option>
           </select>
           <p className="text-[11px] leading-snug text-[#7A7469] dark:text-[#9D978B]">
             {readableSourceCount > 0 || hasSnapshotForMode
-              ? `${readableSourceCount} readable source${readableSourceCount === 1 ? '' : 's'} attached${hasSnapshotForMode ? ' + workspace progress snapshot' : ''}.`
-              : 'No readable notes or files attached — answers will be clearly marked General.'}
+              ? `${readableSourceCount} readable source${readableSourceCount === 1 ? '' : 's'} attached${hasSnapshotForMode ? ' · workspace snapshot active' : ''}.`
+              : 'No notes or files attached — answers will be marked General.'}
           </p>
         </div>
 
-        {/* Language */}
         <div className="space-y-1.5">
-          <label className="text-[11px] font-semibold uppercase tracking-wider text-[#6A6459] dark:text-[#A09A8E]">
+          <label className="text-[11px] font-semibold text-[#6A6459] dark:text-[#A09A8E]">
             Reply Language
           </label>
           <select
             value={language}
             onChange={(e) => setLanguage(e.target.value)}
-            className="w-full rounded-lg border border-[#DED4C3] bg-white px-2.5 py-2 text-xs text-[#292723] outline-none focus:border-[#FF6A00] dark:border-[#32302B] dark:bg-[#1C1A16] dark:text-[#F5F0E6]"
+            className="w-full rounded-lg border border-[#DDD4C3] bg-white px-2.5 py-2 text-xs text-[#292723] outline-none focus:border-[#FF6A00] dark:border-[#32302B] dark:bg-[#1C1A16] dark:text-[#F5F0E6]"
           >
             {OUTPUT_LANGUAGES.map((lang) => (
               <option key={lang} value={lang}>
@@ -1642,10 +2143,9 @@ export function AssistantView({
           </select>
         </div>
 
-        {/* Subject */}
         <div className="space-y-1.5">
           <div className="flex items-center justify-between">
-            <label className="text-[11px] font-semibold uppercase tracking-wider text-[#6A6459] dark:text-[#A09A8E]">
+            <label className="text-[11px] font-semibold text-[#6A6459] dark:text-[#A09A8E]">
               Subject
             </label>
             {selectedSubject && (
@@ -1663,14 +2163,11 @@ export function AssistantView({
             onChange={(e) => {
               const nextSubj = e.target.value;
               setSelectedSubjectId(nextSubj);
-              if (
-                selectedChapterId &&
-                chaptersById.get(selectedChapterId)?.subjectId !== nextSubj
-              ) {
+              if (selectedChapterId && chaptersById.get(selectedChapterId)?.subjectId !== nextSubj) {
                 setSelectedChapterId('');
               }
             }}
-            className="w-full rounded-lg border border-[#DED4C3] bg-white px-2.5 py-2 text-xs text-[#292723] outline-none focus:border-[#FF6A00] dark:border-[#32302B] dark:bg-[#1C1A16] dark:text-[#F5F0E6]"
+            className="w-full rounded-lg border border-[#DDD4C3] bg-white px-2.5 py-2 text-xs text-[#292723] outline-none focus:border-[#FF6A00] dark:border-[#32302B] dark:bg-[#1C1A16] dark:text-[#F5F0E6]"
           >
             <option value="">All subjects (workspace)</option>
             {activeSubjects.map((s) => (
@@ -1681,10 +2178,9 @@ export function AssistantView({
           </select>
         </div>
 
-        {/* Chapter */}
         <div className="space-y-1.5">
           <div className="flex items-center justify-between">
-            <label className="text-[11px] font-semibold uppercase tracking-wider text-[#6A6459] dark:text-[#A09A8E]">
+            <label className="text-[11px] font-semibold text-[#6A6459] dark:text-[#A09A8E]">
               Chapter
             </label>
             {selectedChapter && (
@@ -1707,7 +2203,7 @@ export function AssistantView({
                 setSelectedSubjectId(ch.subjectId);
               }
             }}
-            className="w-full rounded-lg border border-[#DED4C3] bg-white px-2.5 py-2 text-xs text-[#292723] outline-none focus:border-[#FF6A00] dark:border-[#32302B] dark:bg-[#1C1A16] dark:text-[#F5F0E6]"
+            className="w-full rounded-lg border border-[#DDD4C3] bg-white px-2.5 py-2 text-xs text-[#292723] outline-none focus:border-[#FF6A00] dark:border-[#32302B] dark:bg-[#1C1A16] dark:text-[#F5F0E6]"
           >
             <option value="">No specific chapter</option>
             {filteredChaptersForSubject.map((c) => (
@@ -1719,9 +2215,8 @@ export function AssistantView({
           </select>
         </div>
 
-        {/* Studio Notes */}
         <div className="space-y-1.5">
-          <div className="text-[11px] font-semibold uppercase tracking-wider text-[#6A6459] dark:text-[#A09A8E]">
+          <div className="text-[11px] font-semibold text-[#6A6459] dark:text-[#A09A8E]">
             Notes Studio ({selectedNoteIds.length} selected)
           </div>
           {filteredNotesForContext.length === 0 ? (
@@ -1729,7 +2224,7 @@ export function AssistantView({
               No Studio notes for this selection.
             </p>
           ) : (
-            <div className="max-h-36 space-y-1 overflow-y-auto rounded-lg border border-[#E3DACB] bg-white p-1.5 dark:border-[#2E2C27] dark:bg-[#1B1916]">
+            <div className="max-h-36 space-y-1 overflow-y-auto rounded-lg border border-[#DDD4C3] bg-white p-1.5 dark:border-[#2E2C27] dark:bg-[#1B1916]">
               {filteredNotesForContext.map((note) => {
                 const checked = selectedNoteIds.includes(note.id);
                 return (
@@ -1767,9 +2262,8 @@ export function AssistantView({
           )}
         </div>
 
-        {/* Library Resources */}
         <div className="space-y-1.5">
-          <div className="text-[11px] font-semibold uppercase tracking-wider text-[#6A6459] dark:text-[#A09A8E]">
+          <div className="text-[11px] font-semibold text-[#6A6459] dark:text-[#A09A8E]">
             Library Files & Links ({selectedResourceIds.length} selected)
           </div>
           {filteredResourcesForContext.length === 0 ? (
@@ -1777,7 +2271,7 @@ export function AssistantView({
               No library resources for this selection.
             </p>
           ) : (
-            <div className="max-h-36 space-y-1 overflow-y-auto rounded-lg border border-[#E3DACB] bg-white p-1.5 dark:border-[#2E2C27] dark:bg-[#1B1916]">
+            <div className="max-h-36 space-y-1 overflow-y-auto rounded-lg border border-[#DDD4C3] bg-white p-1.5 dark:border-[#2E2C27] dark:bg-[#1B1916]">
               {filteredResourcesForContext.map((res) => {
                 const checked = selectedResourceIds.includes(res.id);
                 return (
@@ -1815,15 +2309,7 @@ export function AssistantView({
           )}
         </div>
 
-        {/* Upload file */}
-        <div className="space-y-2 border-t border-[#E3DACB] pt-3 dark:border-[#292723]">
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".pdf,.docx,.txt,.md,image/*"
-            onChange={(e) => void handleFileUpload(e)}
-            className="hidden"
-          />
+        <div className="space-y-2 border-t border-[#DDD4C3] pt-3 dark:border-[#292723]">
           <button
             type="button"
             disabled={uploadingFile}
@@ -1843,7 +2329,7 @@ export function AssistantView({
               {uploadedSources.map((src, idx) => (
                 <div
                   key={`${src.id}-${idx}`}
-                  className="flex items-center justify-between gap-2 rounded-lg border border-[#DED4C3] bg-white px-2.5 py-1.5 text-[11px] dark:border-[#32302B] dark:bg-[#1B1916]"
+                  className="flex items-center justify-between gap-2 rounded-lg border border-[#DDD4C3] bg-white px-2.5 py-1.5 text-[11px] dark:border-[#32302B] dark:bg-[#1B1916]"
                 >
                   <span className="min-w-0 flex-1 truncate text-[#292723] dark:text-[#EAE4D9]">
                     {src.label}
@@ -1863,12 +2349,9 @@ export function AssistantView({
           )}
         </div>
 
-        {/* Provider summary */}
-        <div className="rounded-lg border border-[#E3DACB] bg-[#F5F0E6] p-2.5 text-[11px] text-[#5E594F] dark:border-[#2E2C27] dark:bg-[#1B1916] dark:text-[#A9A396]">
+        <div className="rounded-lg border border-[#DDD4C3] bg-[#F5F0E6] p-3 text-[11px] text-[#5E594F] dark:border-[#2E2C27] dark:bg-[#1B1916] dark:text-[#A9A396]">
           <div className="flex items-center justify-between gap-2">
-            <span className="font-semibold text-[#292723] dark:text-[#F5F0E6]">
-              AI Provider
-            </span>
+            <span className="font-semibold text-[#292723] dark:text-[#F5F0E6]">AI Provider</span>
             <button
               type="button"
               onClick={onOpenSettings}
@@ -1877,7 +2360,7 @@ export function AssistantView({
               Settings
             </button>
           </div>
-          <div className="mt-1">
+          <div className="mt-1 tabular-nums">
             {aiSettings?.preferredProvider === 'openai'
               ? `OpenAI (${aiSettings.openaiModel || 'gpt-4o-mini'})`
               : `Gemini (${aiSettings?.geminiModel || 'gemini-3.8-flash'})`}
@@ -1889,73 +2372,104 @@ export function AssistantView({
   );
 
   return (
-    <div className="flex h-[calc(100dvh-64px)] min-h-[600px] overflow-hidden rounded-2xl border border-[#DFD5C5] bg-[#F5F0E6] dark:border-[#292723] dark:bg-[#10100E]">
-      {/* Desktop Left Threads Sidebar */}
-      <aside className="hidden w-[256px] shrink-0 border-r border-[#DFD5C5] lg:block dark:border-[#292723]">
-        {renderThreadsPanel()}
+    <div className="relative flex flex-1 min-h-0 w-full overflow-hidden bg-[#F5F0E6] dark:bg-[#10100E]">
+      {/* Hidden shared file input */}
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".pdf,.docx,.txt,.md,image/*"
+        onChange={(e) => void handleFileUpload(e)}
+        className="hidden"
+      />
+
+      {/* Desktop Collapsible Chat History Sidebar */}
+      <aside
+        aria-label="Chat history"
+        className={`hidden lg:block shrink-0 overflow-hidden bg-[#FCF9F4] dark:bg-[#151411] transition-[width] duration-200 ${
+          historyOpen
+            ? 'w-[272px] border-r border-[#DDD4C3] dark:border-[#2F2C27]'
+            : 'w-0 border-r-0'
+        }`}
+      >
+        <div className="h-full w-[272px]">{renderThreadsPanel()}</div>
       </aside>
 
-      {/* Mobile Left Drawer */}
-      {showThreadsMobile && (
+      {/* Mobile Slide-Over Chat History Sidebar */}
+      {historyOpen && (
         <div className="fixed inset-0 z-50 flex lg:hidden">
-          <div className="w-[280px] max-w-[85vw] border-r border-[#DFD5C5] shadow-xl dark:border-[#292723]">
+          <aside
+            aria-label="Chat history drawer"
+            className="relative z-10 h-full w-[290px] max-w-[85vw] border-r border-[#DDD4C3] shadow-2xl dark:border-[#2F2C27]"
+          >
             {renderThreadsPanel()}
-          </div>
+          </aside>
           <button
             type="button"
-            aria-label="Close saved chats"
-            onClick={() => setShowThreadsMobile(false)}
-            className="flex-1 bg-black/35"
+            aria-label="Close chat history"
+            onClick={() => setAndPersistHistoryOpen(false)}
+            className="flex-1 bg-[#10100E]/45 backdrop-blur-[1px]"
           />
         </div>
       )}
 
-      {/* Center Main Workspace */}
-      <div className="flex min-w-0 flex-1 flex-col bg-[#F5F0E6] dark:bg-[#10100E]">
-        {/* Header & Mode Strip */}
-        <div className="border-b border-[#DFD5C5] bg-[#FCF9F4] px-4 py-3 dark:border-[#292723] dark:bg-[#151411]">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2 min-w-0">
+      {/* Main Chat Column */}
+      <div className="flex min-w-0 min-h-0 flex-1 flex-col bg-[#F5F0E6] dark:bg-[#10100E]">
+        {/* Fixed Header & Mode Strip */}
+        <div className="shrink-0 border-b border-[#DDD4C3] bg-[#FCF9F4] px-4 py-2.5 sm:px-6 dark:border-[#2F2C27] dark:bg-[#151411]">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-2.5">
               <button
                 type="button"
-                onClick={() => setShowThreadsMobile(true)}
-                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#DED4C3] text-[#292723] lg:hidden dark:border-[#32302B] dark:text-[#F5F0E6]"
-                title="Saved chats"
+                onClick={() => setAndPersistHistoryOpen((prev) => !prev)}
+                aria-label={historyOpen ? 'Hide chat history' : 'Show chat history'}
+                title={historyOpen ? 'Hide chat history' : 'Show chat history'}
+                aria-expanded={historyOpen}
+                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#DDD4C3] bg-white text-[#292723] transition hover:border-[#FF6A00] dark:border-[#32302B] dark:bg-[#1C1A16] dark:text-[#F5F0E6]"
               >
-                <PanelLeft className="h-4 w-4" />
+                {historyOpen ? (
+                  <PanelLeftClose className="h-4 w-4" />
+                ) : (
+                  <PanelLeftOpen className="h-4 w-4" />
+                )}
               </button>
+
               <div className="min-w-0">
-                <h1 className="truncate font-display text-lg font-bold tracking-tight text-[#171613] dark:text-[#F5F0E6]">
+                <h1 className="truncate font-display text-[17px] font-bold tracking-tight text-[#171613] dark:text-[#F5F0E6]">
                   {activeThread ? activeThread.title : 'AI Study Assistant'}
                 </h1>
-                <p className="truncate text-xs text-[#6A6459] dark:text-[#A09A8E]">
+                <p className="hidden truncate text-xs text-[#665F54] sm:block dark:text-[#A9A193]">
                   {activeModeMeta.description}
                 </p>
               </div>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex shrink-0 items-center gap-2">
               <button
                 type="button"
-                onClick={() => setShowContextMobile(true)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[#DED4C3] px-2.5 py-1.5 text-xs font-medium text-[#292723] lg:hidden dark:border-[#32302B] dark:text-[#F5F0E6]"
+                onClick={() => setContextDrawerOpen(true)}
+                className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#DDD4C3] bg-white px-3 text-xs font-medium text-[#292723] transition hover:border-[#FF6A00] whitespace-nowrap shrink-0 dark:border-[#32302B] dark:bg-[#1C1A16] dark:text-[#F5F0E6]"
               >
-                <PanelRight className="h-3.5 w-3.5" />
-                Context ({contextBundle.sourceRefs.length})
+                <SlidersHorizontal className="h-3.5 w-3.5 text-[#FF6A00]" />
+                <span>Context</span>
+                {contextBundle.sourceRefs.length > 0 && (
+                  <span className="tabular-nums text-[#665F54] dark:text-[#A9A193]">
+                    ({contextBundle.sourceRefs.length})
+                  </span>
+                )}
               </button>
               <button
                 type="button"
                 onClick={() => startNewChat()}
-                className="hidden items-center gap-1 rounded-lg border border-[#DED4C3] px-2.5 py-1.5 text-xs font-medium text-[#292723] hover:bg-[#EFE9DD] sm:inline-flex dark:border-[#32302B] dark:text-[#F5F0E6] dark:hover:bg-[#23211D]"
+                className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#DDD4C3] bg-white px-3 text-xs font-semibold text-[#292723] transition hover:bg-[#EAE2D3] whitespace-nowrap shrink-0 dark:border-[#32302B] dark:bg-[#1C1A16] dark:text-[#F5F0E6] dark:hover:bg-[#23211C]"
               >
                 <Plus className="h-3.5 w-3.5" />
-                New Chat
+                <span className="hidden sm:inline">New chat</span>
               </button>
             </div>
           </div>
 
-          {/* 9-Mode Selector */}
-          <div className="mt-3 flex gap-1.5 overflow-x-auto pb-1">
+          {/* 9-Mode Segmented Controls */}
+          <div className="mt-2.5 flex gap-1.5 overflow-x-auto pb-0.5">
             {ASSISTANT_MODES.map((m) => {
               const Icon = MODE_ICONS[m.id];
               const isSelected = mode === m.id;
@@ -1964,10 +2478,10 @@ export function AssistantView({
                   key={m.id}
                   type="button"
                   onClick={() => setMode(m.id)}
-                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition ${
+                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition whitespace-nowrap ${
                     isSelected
                       ? 'border-[#292723] bg-[#292723] text-[#F5F0E6] dark:border-[#FF6A00] dark:bg-[#FF6A00] dark:text-[#292723]'
-                      : 'border-[#DED4C3] bg-white text-[#4A453D] hover:border-[#FF6A00] dark:border-[#2E2C27] dark:bg-[#1C1A16] dark:text-[#D5CFC2]'
+                      : 'border-[#DDD4C3] bg-white text-[#4A453D] hover:border-[#FF6A00] dark:border-[#2E2C27] dark:bg-[#1C1A16] dark:text-[#D5CFC2]'
                   }`}
                 >
                   <Icon className="h-3.5 w-3.5" />
@@ -1979,8 +2493,8 @@ export function AssistantView({
 
           {/* Active Clickable Context Strip */}
           {contextBundle.sourceRefs.length > 0 && (
-            <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-[11px]">
-              <span className="font-semibold text-[#6A6459] dark:text-[#A09A8E]">Context:</span>
+            <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+              <span className="font-medium text-[#665F54] dark:text-[#A9A193]">Sources:</span>
               {contextBundle.sourceRefs.map((ref, idx) => {
                 const clickable = ref.kind !== 'file' && Boolean(ref.id);
                 return clickable ? (
@@ -1988,7 +2502,7 @@ export function AssistantView({
                     key={`${ref.kind}-${ref.id}-${idx}`}
                     type="button"
                     onClick={() => handleSourceDrillDown(ref)}
-                    className="inline-flex items-center gap-1 rounded border border-[#DED4C3] bg-white px-2 py-0.5 font-medium text-[#292723] hover:border-[#FF6A00] dark:border-[#34312C] dark:bg-[#1C1A16] dark:text-[#EAE4D9]"
+                    className="inline-flex items-center gap-1 font-medium text-[#292723] underline decoration-[#CFC4B0] underline-offset-2 hover:text-[#FF6A00] hover:decoration-[#FF6A00] dark:text-[#EAE4D9]"
                   >
                     {ref.kind === 'note' ? (
                       <FileText className="h-3 w-3 text-[#FF6A00]" />
@@ -1997,15 +2511,15 @@ export function AssistantView({
                     ) : (
                       <BookOpen className="h-3 w-3 text-[#FF6A00]" />
                     )}
-                    <span className="max-w-[160px] truncate">{ref.label}</span>
+                    <span className="max-w-[180px] truncate">{ref.label}</span>
                   </button>
                 ) : (
                   <span
                     key={`file-${idx}`}
-                    className="inline-flex items-center gap-1 rounded border border-[#DED4C3] bg-white px-2 py-0.5 font-medium text-[#5E594F] dark:border-[#34312C] dark:bg-[#1C1A16] dark:text-[#B5AEA1]"
+                    className="inline-flex items-center gap-1 font-medium text-[#5E594F] dark:text-[#B5AEA1]"
                   >
                     <Upload className="h-3 w-3 text-[#FF6A00]" />
-                    <span className="max-w-[160px] truncate">{ref.label}</span>
+                    <span className="max-w-[180px] truncate">{ref.label}</span>
                   </span>
                 );
               })}
@@ -2013,53 +2527,59 @@ export function AssistantView({
           )}
         </div>
 
-        {/* Provider unavailable notice */}
+        {/* Optional Fixed Notices */}
         {aiUnavailable && (
-          <div className="mx-4 mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-950 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
-            <div className="flex items-center gap-2">
-              <AlertCircle className="h-4 w-4 shrink-0" />
+          <div className="shrink-0 border-b border-amber-300 bg-amber-50 px-4 py-2 text-xs text-amber-950 sm:px-6 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
+            <div className="mx-auto flex max-w-[800px] flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <AlertCircle className="h-4 w-4 shrink-0" />
+                <span>
+                  No AI provider key is configured on the server yet. Add <strong>GEMINI_API_KEY</strong> (or OpenAI) in server environment variables to run prompts.
+                </span>
+              </div>
+              <button type="button" onClick={onOpenSettings} className="font-semibold underline">
+                AI Settings
+              </button>
+            </div>
+          </div>
+        )}
+
+        {(persistenceBlocked || saveBlockedWarning) && (
+          <div className="shrink-0 border-b border-amber-300 bg-amber-50 px-4 py-2 text-xs text-amber-950 sm:px-6 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
+            <div className="mx-auto flex max-w-[800px] items-start gap-2">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
               <span>
-                No AI provider key is configured on the server yet. Add <strong>GEMINI_API_KEY</strong> (or OpenAI) in server environment variables to run prompts.
+                {saveBlockedWarning ||
+                  'AI replies work right now. Chats are saved on this device until the updated firestore.rules (assistantThreads & assistantMessages) are published in trygradly.'}
               </span>
             </div>
-            <button
-              type="button"
-              onClick={onOpenSettings}
-              className="font-semibold underline"
-            >
-              AI Settings
-            </button>
           </div>
         )}
 
-        {/* Chat-history rules notice */}
-        {(persistenceBlocked || saveBlockedWarning) && (
-          <div className="mx-4 mt-3 flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-950 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-            <span>
-              {saveBlockedWarning ||
-                'AI replies work right now, but saving chat history requires publishing the updated firestore.rules (with assistantThreads & assistantMessages) in your trygradly Firebase console.'}
-            </span>
-          </div>
-        )}
+        {/* Scrollable Message Timeline (ONLY this area scrolls) */}
+        <div className="relative flex-1 min-h-0">
+          <div
+            ref={scrollContainerRef}
+            onScroll={handleMessagesScroll}
+            className="h-full overflow-y-auto overscroll-contain px-4 py-6 sm:px-6 lg:px-10"
+          >
+            {loadingMessages ? (
+              <div className="flex h-48 items-center justify-center gap-2 text-sm text-[#665F54] dark:text-[#A9A193]">
+                <Loader2 className="h-4 w-4 animate-spin text-[#FF6A00]" />
+                Loading conversation…
+              </div>
+            ) : messages.length === 0 ? (
+              <div className="mx-auto max-w-[800px] py-4 sm:py-8">
+                <div className="border-b border-[#DDD4C3] pb-6 dark:border-[#2F2C27]">
+                  <h2 className="font-display text-2xl font-bold tracking-tight text-[#171613] dark:text-[#F5F0E6]">
+                    Study smarter with your Gradly context
+                  </h2>
+                  <p className="mt-2 max-w-xl text-sm leading-relaxed text-[#5E594F] dark:text-[#A9A193]">
+                    Attach a subject, chapter, Studio note, library file, or PDF/image via Context. Every reply tells you clearly whether it is Source-based, Source + General, or General.
+                  </p>
+                </div>
 
-        {/* Messages Timeline */}
-        <div className="flex-1 space-y-4 overflow-y-auto px-4 py-5">
-          {loadingMessages ? (
-            <div className="flex h-40 items-center justify-center gap-2 text-sm text-[#6A6459]">
-              <Loader2 className="h-4 w-4 animate-spin text-[#FF6A00]" />
-              Loading conversation…
-            </div>
-          ) : messages.length === 0 ? (
-            <div className="mx-auto max-w-2xl py-6">
-              <div className="rounded-2xl border border-[#DFD5C5] bg-[#FCF9F4] p-6 dark:border-[#2A2823] dark:bg-[#171613]">
-                <h2 className="font-display text-xl font-bold text-[#171613] dark:text-[#F5F0E6]">
-                  Study smarter with your own Gradly context
-                </h2>
-                <p className="mt-1.5 text-sm text-[#5E594F] dark:text-[#A9A396]">
-                  Attach a subject, chapter, Studio note, library file, or PDF/image on the right. Every reply explicitly tells you whether it is <strong>Source-based</strong>, <strong>Source + General</strong>, or <strong>General</strong>.
-                </p>
-                <div className="mt-5 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                <div className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                   {[
                     {
                       m: 'explain' as AssistantMode,
@@ -2089,7 +2609,8 @@ export function AssistantView({
                     {
                       m: 'revision_suggestions' as AssistantMode,
                       title: 'What to revise first',
-                      prompt: 'Recommend what I should revise first based on mastery and review flags.',
+                      prompt:
+                        'Recommend what I should revise first based on mastery and review flags.',
                     },
                   ].map((starter) => {
                     const Icon = MODE_ICONS[starter.m];
@@ -2100,11 +2621,12 @@ export function AssistantView({
                         onClick={() => {
                           setMode(starter.m);
                           setPromptText(starter.prompt);
+                          textareaRef.current?.focus();
                         }}
-                        className="flex flex-col items-start rounded-xl border border-[#DED4C3] bg-white p-3 text-left transition hover:border-[#FF6A00] dark:border-[#2E2C27] dark:bg-[#1D1B17] dark:hover:border-[#FF6A00]"
+                        className="flex flex-col items-start rounded-xl border border-[#DDD4C3] bg-[#FCF9F4] p-4 text-left transition hover:border-[#FF6A00] dark:border-[#2F2C27] dark:bg-[#171613] dark:hover:border-[#FF6A00]"
                       >
-                        <Icon className="mb-2 h-4 w-4 text-[#FF6A00]" />
-                        <span className="text-xs font-semibold text-[#171613] dark:text-[#F5F0E6]">
+                        <Icon className="mb-2.5 h-4 w-4 text-[#FF6A00]" />
+                        <span className="text-[13px] font-semibold text-[#171613] dark:text-[#F5F0E6]">
                           {starter.title}
                         </span>
                       </button>
@@ -2112,275 +2634,376 @@ export function AssistantView({
                   })}
                 </div>
               </div>
-            </div>
-          ) : (
-            messages.map((msg) => {
-              const isUser = msg.role === 'user';
-              const gMeta = getGroundingLabel(msg.grounding as AssistantGrounding | '');
-              const structured = !isUser ? parseStructuredPayload(msg.structuredJson) : null;
+            ) : (
+              <div className="space-y-7 pb-4">
+                {messages.map((msg) => {
+                  const isUser = msg.role === 'user';
+                  const isStreamingThis = streamingMsgId === msg.id;
+                  const gMeta = getGroundingLabel(msg.grounding as AssistantGrounding | '');
+                  const structured = !isUser ? parseStructuredPayload(msg.structuredJson) : null;
 
-              if (isUser) {
-                return (
-                  <div key={msg.id} className="ml-auto max-w-2xl">
-                    <div className="mb-1 flex items-center justify-end gap-2 text-[11px] text-[#7A7469] dark:text-[#9D978B]">
-                      <span>You</span>
-                      <span>· {getAssistantModeMeta(msg.mode).shortLabel}</span>
-                    </div>
-                    <div className="rounded-2xl border border-[#292723] bg-[#292723] px-4 py-3 text-sm leading-relaxed text-[#F5F0E6] dark:border-[#3A3731] dark:bg-[#23211C]">
-                      <div className="whitespace-pre-wrap">{msg.content}</div>
-                    </div>
-                  </div>
-                );
-              }
+                  if (isUser) {
+                    const isFailedUserMsg = failedTurn?.tempUserMsgId === msg.id;
+                    return (
+                      <div key={msg.id} className="mx-auto w-full max-w-[800px]">
+                        <div className="flex flex-col items-end">
+                          <div className="mb-1 flex items-center gap-2 text-[12px] text-[#665F54] dark:text-[#A9A193]">
+                            <span>You</span>
+                            <span aria-hidden="true">·</span>
+                            <span>{getAssistantModeMeta(msg.mode).shortLabel}</span>
+                          </div>
+                          <div className="max-w-[90%] sm:max-w-[78%] rounded-2xl border border-[#292723] bg-[#292723] px-4 py-3 text-[15px] leading-relaxed text-[#F5F0E6] dark:border-[#3A3731] dark:bg-[#23211C]">
+                            <div className="whitespace-pre-wrap break-words">{msg.content}</div>
+                          </div>
+                        </div>
 
-              return (
-                <div key={msg.id} className="max-w-3xl">
-                  <div className="mb-1.5 flex flex-wrap items-center gap-2 text-[11px]">
-                    <span className="font-semibold text-[#171613] dark:text-[#F5F0E6]">
-                      Gradly AI
-                    </span>
-                    <span
-                      title={gMeta.description}
-                      className={`inline-flex items-center gap-1 font-semibold ${
-                        msg.grounding === 'source_based'
-                          ? 'text-emerald-700 dark:text-emerald-400'
-                          : msg.grounding === 'mixed'
-                            ? 'text-[#B85000] dark:text-[#FF9547]'
-                            : 'text-[#6A6459] dark:text-[#A09A8E]'
-                      }`}
-                    >
-                      <ShieldCheck className="h-3.5 w-3.5" />
-                      {gMeta.label}
-                    </span>
-                    {msg.providerUsed && (
-                      <span className="text-[#7A7469] dark:text-[#9D978B]">
-                        · {msg.providerUsed === 'openai' ? 'OpenAI' : 'Gemini'} ({msg.modelUsed})
-                      </span>
-                    )}
-                  </div>
-
-                  <div className="rounded-2xl border border-[#DFD5C5] bg-[#FCF9F4] p-4 dark:border-[#2A2823] dark:bg-[#171613]">
-                    <SafeMarkdownBlock content={msg.content} />
-
-                    {structured?.flashcards && structured.flashcards.length > 0 && (
-                      <FlashcardsWidget cards={structured.flashcards} />
-                    )}
-                    {structured?.quiz && structured.quiz.length > 0 && (
-                      <QuizWidget questions={structured.quiz} />
-                    )}
-                    {structured?.answerReview && (
-                      <AnswerReviewWidget review={structured.answerReview} />
-                    )}
-                    {structured?.checklist && structured.checklist.length > 0 && (
-                      <ChecklistWidget
-                        items={structured.checklist}
-                        selectedChapter={selectedChapter}
-                        onAddToTopics={onAddChecklistToTopics}
-                      />
-                    )}
-                    {structured?.studyPlan && structured.studyPlan.length > 0 && (
-                      <StudyPlanWidget
-                        days={structured.studyPlan}
-                        chaptersById={chaptersById}
-                        onOpenChapter={onOpenChapter}
-                      />
-                    )}
-                    {structured?.revisionSuggestions &&
-                      structured.revisionSuggestions.length > 0 && (
-                        <RevisionSuggestionsWidget
-                          items={structured.revisionSuggestions}
-                          chaptersById={chaptersById}
-                          onOpenChapter={onOpenChapter}
-                          onReviseChapter={(ch) => {
-                            setSelectedSubjectId(ch.subjectId);
-                            setSelectedChapterId(ch.id);
-                            setMode('summarise');
-                            setPromptText(
-                              `Give me a rapid revision summary and top exam traps for "${ch.title}".`
-                            );
-                          }}
-                        />
-                      )}
-
-                    {/* Sources used drill-down */}
-                    {msg.sourcesUsed && msg.sourcesUsed.length > 0 && (
-                      <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-[#E8E0D2] pt-2.5 text-[11px] dark:border-[#292723]">
-                        <span className="font-medium text-[#7A7469] dark:text-[#9D978B]">
-                          Sources used:
-                        </span>
-                        {msg.sourcesUsed.map((s, si) =>
-                          s.id && s.kind !== 'file' ? (
-                            <button
-                              key={si}
-                              type="button"
-                              onClick={() => handleSourceDrillDown(s)}
-                              className="rounded border border-[#DED4C3] bg-white px-2 py-0.5 text-[#292723] hover:border-[#FF6A00] dark:border-[#34312C] dark:bg-[#1E1C18] dark:text-[#EAE4D9]"
-                            >
-                              {s.label}
-                            </button>
-                          ) : (
-                            <span
-                              key={si}
-                              className="rounded border border-[#DED4C3] bg-white px-2 py-0.5 text-[#5E594F] dark:border-[#34312C] dark:bg-[#1E1C18] dark:text-[#B5AEA1]"
-                            >
-                              {s.label}
-                            </span>
-                          )
+                        {isFailedUserMsg && failedTurn && (
+                          <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-300 bg-rose-50 px-4 py-3 text-xs text-rose-900 dark:border-rose-800/80 dark:bg-rose-950/35 dark:text-rose-200">
+                            <div className="flex min-w-0 flex-1 items-center gap-2">
+                              <AlertCircle className="h-4 w-4 shrink-0" />
+                              <span className="break-words">{failedTurn.errorMessage}</span>
+                            </div>
+                            <div className="flex shrink-0 items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={handleRetryFailedTurn}
+                                className="inline-flex items-center gap-1.5 rounded-lg bg-rose-700 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-rose-800"
+                              >
+                                <RotateCcw className="h-3.5 w-3.5" />
+                                Retry
+                              </button>
+                              <button
+                                type="button"
+                                onClick={onOpenSettings}
+                                className="px-2 py-1 text-xs font-semibold underline"
+                              >
+                                AI Settings
+                              </button>
+                            </div>
+                          </div>
                         )}
                       </div>
-                    )}
+                    );
+                  }
 
-                    {/* Actions */}
-                    <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-[#E8E0D2] pt-2.5 dark:border-[#292723]">
-                      <button
-                        type="button"
-                        onClick={() => void handleCopyMessage(msg)}
-                        className="inline-flex items-center gap-1 rounded-lg border border-[#DED4C3] px-2.5 py-1 text-[11px] font-medium text-[#292723] hover:bg-[#EFE9DD] dark:border-[#34312C] dark:text-[#E8E2D6] dark:hover:bg-[#23211D]"
-                      >
-                        {copiedMsgId === msg.id ? (
-                          <Check className="h-3.5 w-3.5 text-emerald-600" />
-                        ) : (
-                          <Copy className="h-3.5 w-3.5" />
+                  return (
+                    <div key={msg.id} className="w-full">
+                      {/* Assistant turn metadata */}
+                      <div className="mx-auto mb-2 flex w-full max-w-[800px] flex-wrap items-center gap-2 text-[12px] text-[#665F54] dark:text-[#A9A193]">
+                        <span className="font-semibold text-[#171613] dark:text-[#F5F0E6]">
+                          Gradly AI
+                        </span>
+                        {msg.grounding && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span
+                              title={gMeta.description}
+                              className={`inline-flex items-center gap-1 font-medium ${
+                                msg.grounding === 'source_based'
+                                  ? 'text-emerald-700 dark:text-emerald-400'
+                                  : msg.grounding === 'mixed'
+                                    ? 'text-[#B85000] dark:text-[#FF9547]'
+                                    : 'text-[#665F54] dark:text-[#A9A193]'
+                              }`}
+                            >
+                              <ShieldCheck className="h-3.5 w-3.5" />
+                              {gMeta.label}
+                            </span>
+                          </>
                         )}
-                        {copiedMsgId === msg.id ? 'Copied' : 'Copy'}
-                      </button>
-                      <button
-                        type="button"
-                        disabled={savingStudioMsgId === msg.id}
-                        onClick={() => void handleSaveMsgToStudio(msg)}
-                        className="inline-flex items-center gap-1 rounded-lg border border-[#DED4C3] px-2.5 py-1 text-[11px] font-medium text-[#292723] hover:border-[#FF6A00] disabled:opacity-50 dark:border-[#34312C] dark:text-[#E8E2D6]"
-                      >
-                        {savingStudioMsgId === msg.id ? (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        ) : (
-                          <FileText className="h-3.5 w-3.5" />
+                        {msg.providerUsed && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span>
+                              {msg.providerUsed === 'openai' ? 'OpenAI' : 'Gemini'} ({msg.modelUsed})
+                            </span>
+                          </>
                         )}
-                        Save to Notes Studio
-                      </button>
+                      </div>
+
+                      {/* Thinking state before first delta */}
+                      {isStreamingThis && !msg.content.trim() ? (
+                        <div className="mx-auto flex w-full max-w-[800px] items-center gap-2.5 py-2 text-sm text-[#5E594F] dark:text-[#B5AEA1]">
+                          <Loader2 className="h-4 w-4 animate-spin text-[#FF6A00]" />
+                          <span>Thinking with {getAssistantModeMeta(msg.mode).label}…</span>
+                        </div>
+                      ) : (
+                        <>
+                          <MarkdownMathContent content={msg.content} allowWideTables />
+                          {isStreamingThis && (
+                            <div className="mx-auto mt-2 flex w-full max-w-[800px] items-center gap-2 text-xs text-[#665F54] dark:text-[#A9A193]">
+                              <Loader2 className="h-3.5 w-3.5 animate-spin text-[#FF6A00]" />
+                              <span>Streaming reply…</span>
+                            </div>
+                          )}
+                        </>
+                      )}
+
+                      {/* Interactive structured tools (constrained to 800px) */}
+                      {structured && (
+                        <div className="mx-auto w-full max-w-[800px]">
+                          {structured.flashcards && structured.flashcards.length > 0 && (
+                            <FlashcardsWidget cards={structured.flashcards} />
+                          )}
+                          {structured.quiz && structured.quiz.length > 0 && (
+                            <QuizWidget questions={structured.quiz} />
+                          )}
+                          {structured.answerReview && (
+                            <AnswerReviewWidget review={structured.answerReview} />
+                          )}
+                          {structured.checklist && structured.checklist.length > 0 && (
+                            <ChecklistWidget
+                              items={structured.checklist}
+                              selectedChapter={selectedChapter}
+                              onAddToTopics={onAddChecklistToTopics}
+                            />
+                          )}
+                          {structured.studyPlan && structured.studyPlan.length > 0 && (
+                            <StudyPlanWidget
+                              days={structured.studyPlan}
+                              chaptersById={chaptersById}
+                              onOpenChapter={onOpenChapter}
+                            />
+                          )}
+                          {structured.revisionSuggestions &&
+                            structured.revisionSuggestions.length > 0 && (
+                              <RevisionSuggestionsWidget
+                                items={structured.revisionSuggestions}
+                                chaptersById={chaptersById}
+                                onOpenChapter={onOpenChapter}
+                                onReviseChapter={(ch) => {
+                                  setSelectedSubjectId(ch.subjectId);
+                                  setSelectedChapterId(ch.id);
+                                  setMode('summarise');
+                                  setPromptText(
+                                    `Give me a rapid revision summary and top exam traps for "${ch.title}".`
+                                  );
+                                  textareaRef.current?.focus();
+                                }}
+                              />
+                            )}
+                        </div>
+                      )}
+
+                      {/* Sources used & Actions */}
+                      {!isStreamingThis && msg.content.trim() && (
+                        <div className="mx-auto mt-3 w-full max-w-[800px] space-y-2.5 border-t border-[#DDD4C3]/80 pt-3 dark:border-[#2F2C27]">
+                          {msg.sourcesUsed && msg.sourcesUsed.length > 0 && (
+                            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+                              <span className="font-medium text-[#665F54] dark:text-[#A9A193]">
+                                Sources used:
+                              </span>
+                              {msg.sourcesUsed.map((s, si) =>
+                                s.id && s.kind !== 'file' ? (
+                                  <button
+                                    key={si}
+                                    type="button"
+                                    onClick={() => handleSourceDrillDown(s)}
+                                    className="font-medium text-[#292723] underline decoration-[#CFC4B0] underline-offset-2 hover:text-[#FF6A00] hover:decoration-[#FF6A00] dark:text-[#EAE4D9]"
+                                  >
+                                    {s.label}
+                                  </button>
+                                ) : (
+                                  <span
+                                    key={si}
+                                    className="font-medium text-[#5E594F] dark:text-[#B5AEA1]"
+                                  >
+                                    {s.label}
+                                  </span>
+                                )
+                              )}
+                            </div>
+                          )}
+
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => void handleCopyMessage(msg)}
+                              className="inline-flex items-center gap-1.5 rounded-lg border border-[#DDD4C3] bg-[#FCF9F4] px-3 py-1.5 text-xs font-medium text-[#292723] transition hover:bg-[#EAE2D3] dark:border-[#34312C] dark:bg-[#191815] dark:text-[#E8E2D6] dark:hover:bg-[#23211D]"
+                            >
+                              {copiedMsgId === msg.id ? (
+                                <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                              ) : (
+                                <Copy className="h-3.5 w-3.5" />
+                              )}
+                              {copiedMsgId === msg.id ? 'Copied reply' : 'Copy reply'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={savingStudioMsgId === msg.id}
+                              onClick={() => void handleSaveMsgToStudio(msg)}
+                              className="inline-flex items-center gap-1.5 rounded-lg border border-[#DDD4C3] bg-[#FCF9F4] px-3 py-1.5 text-xs font-medium text-[#292723] transition hover:border-[#FF6A00] disabled:opacity-50 dark:border-[#34312C] dark:bg-[#191815] dark:text-[#E8E2D6]"
+                            >
+                              {savingStudioMsgId === msg.id ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              ) : (
+                                <FileText className="h-3.5 w-3.5" />
+                              )}
+                              Save to Notes Studio
+                            </button>
+                          </div>
+                        </div>
+                      )}
                     </div>
-                  </div>
-                </div>
-              );
-            })
-          )}
+                  );
+                })}
+                <div ref={endRef} />
+              </div>
+            )}
+          </div>
 
-          {sending && (
-            <div className="flex items-center gap-2.5 rounded-xl border border-[#DFD5C5] bg-[#FCF9F4] px-4 py-3 text-sm text-[#5E594F] dark:border-[#2A2823] dark:bg-[#171613] dark:text-[#B5AEA1]">
-              <Loader2 className="h-4 w-4 animate-spin text-[#FF6A00]" />
-              Thinking with {getAssistantModeMeta(mode).label}…
+          {/* Floating Jump to Latest button when user scrolls up */}
+          {showJumpToLatest && (
+            <div className="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center">
+              <button
+                type="button"
+                onClick={() => scrollToLatest('smooth')}
+                className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full border border-[#292723] bg-[#FCF9F4] px-3.5 py-1.5 text-xs font-semibold text-[#292723] shadow-lg transition hover:border-[#FF6A00] hover:bg-[#FFF4EB] dark:border-[#3A3731] dark:bg-[#1C1A16] dark:text-[#F5F0E6]"
+              >
+                <ChevronDown className="h-3.5 w-3.5 text-[#FF6A00]" />
+                Jump to latest
+              </button>
             </div>
           )}
-
-          {lastError && (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-300 bg-rose-50 px-4 py-3 text-xs text-rose-900 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-200">
-              <div className="flex items-center gap-2">
-                <AlertCircle className="h-4 w-4 shrink-0" />
-                <span>{lastError}</span>
-              </div>
-              <div className="flex items-center gap-2">
-                {lastFailedSend && (
-                  <button
-                    type="button"
-                    onClick={lastFailedSend}
-                    className="rounded-lg bg-rose-700 px-2.5 py-1 font-semibold text-white"
-                  >
-                    Retry
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={onOpenSettings}
-                  className="font-semibold underline"
-                >
-                  AI Settings
-                </button>
-              </div>
-            </div>
-          )}
-
-          <div ref={endRef} />
         </div>
 
-        {/* Composer */}
-        <div className="border-t border-[#DFD5C5] bg-[#FCF9F4] p-3.5 dark:border-[#292723] dark:bg-[#151411]">
-          {mode === 'answer_review' && (
-            <div className="mb-2.5 grid gap-2 sm:grid-cols-2">
-              <textarea
-                rows={2}
-                value={questionText}
-                onChange={(e) => setQuestionText(e.target.value)}
-                placeholder="Exam or practice question (optional)…"
-                className="w-full resize-none rounded-xl border-[1.5px] border-[#CFC4B0] bg-white px-3 py-2 text-xs text-[#292723] outline-none focus:border-[#FF6A00] dark:border-[#3A3731] dark:bg-[#1B1916] dark:text-[#F5F0E6]"
-              />
-              <textarea
-                rows={2}
-                value={studentAnswer}
-                onChange={(e) => setStudentAnswer(e.target.value)}
-                placeholder="Paste your written answer to review…"
-                className="w-full resize-none rounded-xl border-[1.5px] border-[#CFC4B0] bg-white px-3 py-2 text-xs text-[#292723] outline-none focus:border-[#FF6A00] dark:border-[#3A3731] dark:bg-[#1B1916] dark:text-[#F5F0E6]"
-              />
-            </div>
-          )}
+        {/* Fixed Composer, Attachments & Controls */}
+        <div className="shrink-0 border-t border-[#DDD4C3] bg-[#FCF9F4] px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6 dark:border-[#2F2C27] dark:bg-[#151411]">
+          <div className="mx-auto w-full max-w-[800px]">
+            {mode === 'answer_review' && (
+              <div className="mb-2.5 grid gap-2 sm:grid-cols-2">
+                <textarea
+                  rows={2}
+                  value={questionText}
+                  onChange={(e) => setQuestionText(e.target.value)}
+                  placeholder="Exam or practice question (optional)…"
+                  className="w-full resize-none rounded-xl border-[1.5px] border-[#CFC4B0] bg-white px-3 py-2 text-xs text-[#292723] outline-none focus:border-[#FF6A00] dark:border-[#3A3731] dark:bg-[#1B1916] dark:text-[#F5F0E6]"
+                />
+                <textarea
+                  rows={2}
+                  value={studentAnswer}
+                  onChange={(e) => setStudentAnswer(e.target.value)}
+                  placeholder="Paste your written answer to review…"
+                  className="w-full resize-none rounded-xl border-[1.5px] border-[#CFC4B0] bg-white px-3 py-2 text-xs text-[#292723] outline-none focus:border-[#FF6A00] dark:border-[#3A3731] dark:bg-[#1B1916] dark:text-[#F5F0E6]"
+                />
+              </div>
+            )}
 
-          <div className="flex items-end gap-2">
-            <textarea
-              rows={2}
-              value={promptText}
-              onChange={(e) => setPromptText(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey) {
-                  e.preventDefault();
-                  if (!sending) void executeSend();
-                }
-              }}
-              placeholder={activeModeMeta.placeholder}
-              className="flex-1 resize-none rounded-xl border-[1.5px] border-[#292723]/70 bg-white px-3.5 py-2.5 text-sm text-[#292723] outline-none transition focus:border-[#FF6A00] dark:border-[#444038] dark:bg-[#1B1916] dark:text-[#F5F0E6] dark:focus:border-[#FF6A00]"
-            />
-            <button
-              type="button"
-              disabled={sending}
-              onClick={() => void executeSend()}
-              className="inline-flex h-[48px] shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#FF6A00] px-4 text-sm font-semibold text-[#292723] transition hover:bg-[#ff7a1a] disabled:opacity-50"
-            >
-              {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
-              <span className="hidden sm:inline">Send</span>
-            </button>
-          </div>
-          <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#7A7469] dark:text-[#9D978B]">
-            <span>
-              Mode: <strong className="text-[#292723] dark:text-[#EAE4D9]">{activeModeMeta.label}</strong>
-              {' · '}
-              {groundingMode === 'source_only' ? 'Strict source only' : 'Auto (source + general)'}
-            </span>
-            <span>Enter to send · Shift+Enter for new line</span>
+            {/* Attached files bar */}
+            {uploadedSources.length > 0 && (
+              <div className="mb-2 flex flex-wrap items-center gap-1.5">
+                {uploadedSources.map((src, idx) => (
+                  <div
+                    key={`${src.id}-${idx}`}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#DDD4C3] bg-white px-2.5 py-1 text-xs text-[#292723] dark:border-[#32302B] dark:bg-[#1C1A16] dark:text-[#EAE4D9]"
+                  >
+                    <Paperclip className="h-3 w-3 text-[#FF6A00]" />
+                    <span className="max-w-[160px] truncate">{src.label}</span>
+                    <button
+                      type="button"
+                      aria-label={`Remove ${src.label}`}
+                      onClick={() =>
+                        setUploadedSources((prev) => prev.filter((_, i) => i !== idx))
+                      }
+                      className="text-[#7A7469] hover:text-rose-600"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="flex items-end gap-2">
+              <button
+                type="button"
+                disabled={uploadingFile || sending}
+                onClick={() => fileInputRef.current?.click()}
+                aria-label="Attach PDF, DOCX, text, or image"
+                title="Attach file (PDF, DOCX, TXT, Image)"
+                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border-[1.5px] border-[#DDD4C3] bg-white text-[#292723] transition hover:border-[#FF6A00] disabled:opacity-50 dark:border-[#34312C] dark:bg-[#1B1916] dark:text-[#F5F0E6]"
+              >
+                {uploadingFile ? (
+                  <Loader2 className="h-4 w-4 animate-spin text-[#FF6A00]" />
+                ) : (
+                  <Paperclip className="h-4 w-4" />
+                )}
+              </button>
+
+              <textarea
+                ref={textareaRef}
+                rows={1}
+                value={promptText}
+                onChange={(e) => setPromptText(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault();
+                    if (!sendingRef.current) executeSend();
+                  }
+                }}
+                placeholder={activeModeMeta.placeholder}
+                className="max-h-[160px] min-h-[44px] flex-1 resize-none overflow-y-auto rounded-xl border-[1.5px] border-[#292723]/70 bg-white px-3.5 py-2.5 text-[15px] leading-snug text-[#292723] outline-none transition focus:border-[#FF6A00] dark:border-[#444038] dark:bg-[#1B1916] dark:text-[#F5F0E6] dark:focus:border-[#FF6A00]"
+              />
+
+              {sending ? (
+                <button
+                  type="button"
+                  onClick={handleStopGenerating}
+                  aria-label="Stop generating"
+                  className="inline-flex h-11 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#292723] px-4 text-sm font-semibold text-[#F5F0E6] transition hover:bg-[#3B3832] dark:bg-[#F5F0E6] dark:text-[#292723] dark:hover:bg-[#EAE2D3]"
+                >
+                  <Square className="h-3.5 w-3.5 fill-current" />
+                  <span>Stop</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={sending}
+                  onClick={() => executeSend()}
+                  aria-label="Send message"
+                  className="inline-flex h-11 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#FF6A00] px-4 text-sm font-semibold text-[#292723] transition hover:bg-[#e55f00] disabled:opacity-50"
+                >
+                  <Send className="h-4 w-4" />
+                  <span className="hidden sm:inline">Send</span>
+                </button>
+              )}
+            </div>
+
+            <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#665F54] dark:text-[#A9A193]">
+              <span>
+                Mode: <strong className="text-[#292723] dark:text-[#EAE4D9]">{activeModeMeta.label}</strong>
+                {' · '}
+                {groundingMode === 'source_only' ? 'Strict source only' : 'Auto (source + general)'}
+                {selectedSubject ? ` · ${selectedSubject.name}` : ''}
+              </span>
+              <span className="hidden sm:inline">Enter to send · Shift+Enter for new line</span>
+            </div>
           </div>
         </div>
       </div>
 
-      {/* Desktop Right Context Sidebar */}
-      <aside className="hidden w-[280px] shrink-0 border-l border-[#DFD5C5] lg:block dark:border-[#292723]">
-        {renderContextPanel()}
-      </aside>
-
-      {/* Mobile Right Drawer */}
-      {showContextMobile && (
-        <div className="fixed inset-0 z-50 flex justify-end lg:hidden">
+      {/* Slide-Over Context & Settings Drawer */}
+      {contextDrawerOpen && (
+        <div className="fixed inset-0 z-50 flex justify-end">
           <button
             type="button"
-            aria-label="Close context panel"
-            onClick={() => setShowContextMobile(false)}
-            className="flex-1 bg-black/35"
+            aria-label="Close context drawer"
+            onClick={() => setContextDrawerOpen(false)}
+            className="flex-1 bg-[#10100E]/45 backdrop-blur-[1px]"
           />
-          <div className="w-[300px] max-w-[88vw] border-l border-[#DFD5C5] shadow-xl dark:border-[#292723]">
+          <aside
+            aria-label="Study context drawer"
+            className="relative z-10 h-full w-[320px] max-w-[88vw] border-l border-[#DDD4C3] shadow-2xl dark:border-[#2F2C27]"
+          >
             {renderContextPanel()}
-          </div>
+          </aside>
         </div>
       )}
 
       {/* Delete confirmation modal */}
       {confirmDeleteThread && (
         <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/45 p-4">
-          <div className="w-full max-w-sm rounded-2xl border border-[#DFD5C5] bg-[#FCF9F4] p-5 shadow-2xl dark:border-[#2E2C27] dark:bg-[#191815]">
+          <div className="w-full max-w-sm rounded-2xl border border-[#DDD4C3] bg-[#FCF9F4] p-5 shadow-2xl dark:border-[#2E2C27] dark:bg-[#191815]">
             <h3 className="font-display text-base font-bold text-[#171613] dark:text-[#F5F0E6]">
               Delete saved chat?
             </h3>
@@ -2392,7 +3015,7 @@ export function AssistantView({
                 type="button"
                 disabled={deletingThread}
                 onClick={() => setConfirmDeleteThread(null)}
-                className="rounded-lg border border-[#DED4C3] px-3 py-1.5 text-xs font-medium text-[#292723] dark:border-[#34312C] dark:text-[#EAE4D9]"
+                className="rounded-lg border border-[#DDD4C3] px-3 py-1.5 text-xs font-medium text-[#292723] dark:border-[#34312C] dark:text-[#EAE4D9]"
               >
                 Cancel
               </button>

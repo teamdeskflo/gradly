@@ -282,7 +282,7 @@
         "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "workspaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "action": { "type": "string", "minLength": 1, "maxLength": 120 },
-        "entityType": { "type": "string", "enum": ["workspace", "subject", "section", "chapter", "topic", "resource", "folder", "studio_note", "ai_settings", "ai_assistant", "settings"] },
+        "entityType": { "type": "string", "enum": ["workspace", "subject", "section", "chapter", "topic", "resource", "folder", "studio_note", "ai_settings", "ai_assistant", "settings", "task", "schedule_event", "study_session", "daily_review"] },
         "entityId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]*$" },
         "entityTitle": { "type": "string", "maxLength": 160 },
         "createdAt": { "type": "string", "format": "date-time" }
@@ -546,6 +546,139 @@
         "structuredJson",
         "createdAt"
       ]
+    },
+    "StudyTask": {
+      "title": "StudyTask",
+      "description": "Actionable study task with category, priority, due/planned dates, linked subject/chapter/topic, subtasks, and review tracking.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "description": { "type": "string", "maxLength": 2000 },
+        "category": { "type": "string", "enum": ["study", "reading", "practice", "revision", "assignment", "test_prep", "admin"] },
+        "status": { "type": "string", "enum": ["todo", "in_progress", "completed"] },
+        "priority": { "type": "string", "enum": ["Low", "Normal", "High", "Critical"] },
+        "dueDate": { "type": "string", "maxLength": 20 },
+        "dueTime": { "type": "string", "maxLength": 10 },
+        "plannedDate": { "type": "string", "maxLength": 20 },
+        "estimatedMinutes": { "type": "number" },
+        "actualMinutes": { "type": "number" },
+        "subjectId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]*$" },
+        "chapterId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]*$" },
+        "topicId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]*$" },
+        "tags": { "type": "array" },
+        "subtasks": { "type": "array" },
+        "completedAt": { "type": "string", "maxLength": 40 },
+        "reviewedAt": { "type": "string", "maxLength": 40 },
+        "carryOverCount": { "type": "number" },
+        "archived": { "type": "boolean" },
+        "order": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId", "workspaceId", "title", "description", "category", "status",
+        "priority", "dueDate", "dueTime", "plannedDate", "estimatedMinutes",
+        "actualMinutes", "subjectId", "chapterId", "topicId", "tags", "subtasks",
+        "completedAt", "reviewedAt", "carryOverCount", "archived", "order",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "DailyReview": {
+      "title": "DailyReview",
+      "description": "Daily planner intention, reflection, and explicit user review decisions for unfinished tasks.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "date": { "type": "string", "minLength": 1, "maxLength": 20 },
+        "intention": { "type": "string", "maxLength": 300 },
+        "targetHours": { "type": "number" },
+        "reflection": { "type": "string", "maxLength": 3000 },
+        "mood": { "type": "string", "enum": ["", "focused", "steady", "tired", "overwhelmed"] },
+        "reviewed": { "type": "boolean" },
+        "completedTaskIds": { "type": "array" },
+        "unfinishedTaskIds": { "type": "array" },
+        "decisions": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId", "workspaceId", "date", "intention", "targetHours",
+        "reflection", "mood", "reviewed", "completedTaskIds",
+        "unfinishedTaskIds", "decisions", "createdAt", "updatedAt"
+      ]
+    },
+    "ScheduleEvent": {
+      "title": "ScheduleEvent",
+      "description": "Calendar and timetable item supporting single occurrences, weekly recurring blocks, deadlines, and tests/exams.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "kind": { "type": "string", "enum": ["study_block", "class_block", "revision_block", "deadline", "test_exam"] },
+        "status": { "type": "string", "enum": ["scheduled", "completed", "missed", "cancelled"] },
+        "date": { "type": "string", "minLength": 1, "maxLength": 20 },
+        "startTime": { "type": "string", "maxLength": 10 },
+        "endTime": { "type": "string", "maxLength": 10 },
+        "allDay": { "type": "boolean" },
+        "recurring": { "type": "boolean" },
+        "weekdays": { "type": "array" },
+        "repeatUntil": { "type": "string", "maxLength": 20 },
+        "subjectId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]*$" },
+        "chapterId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]*$" },
+        "taskId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]*$" },
+        "syllabusScope": { "type": "string", "maxLength": 500 },
+        "locationOrLink": { "type": "string", "maxLength": 300 },
+        "scoreObtained": { "type": ["number", "null"] },
+        "scoreMax": { "type": ["number", "null"] },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "color": { "type": "string", "maxLength": 20 },
+        "archived": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId", "workspaceId", "title", "kind", "status", "date",
+        "startTime", "endTime", "allDay", "recurring", "weekdays", "repeatUntil",
+        "subjectId", "chapterId", "taskId", "syllabusScope", "locationOrLink",
+        "scoreObtained", "scoreMax", "notes", "color", "archived",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "StudySession": {
+      "title": "StudySession",
+      "description": "Completed focus timer, Pomodoro, or manual study log linked to tasks and chapters.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "mode": { "type": "string", "enum": ["stopwatch", "pomodoro", "manual"] },
+        "presetLabel": { "type": "string", "maxLength": 40 },
+        "plannedMinutes": { "type": "number" },
+        "durationMinutes": { "type": "number" },
+        "pausedSeconds": { "type": "number" },
+        "startedAtIso": { "type": "string", "maxLength": 40 },
+        "endedAtIso": { "type": "string", "maxLength": 40 },
+        "sessionDate": { "type": "string", "minLength": 1, "maxLength": 20 },
+        "subjectId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]*$" },
+        "chapterId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]*$" },
+        "taskId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]*$" },
+        "topicId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]*$" },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "focusRating": { "type": "number" },
+        "archived": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId", "workspaceId", "mode", "presetLabel", "plannedMinutes",
+        "durationMinutes", "pausedSeconds", "startedAtIso", "endedAtIso",
+        "sessionDate", "subjectId", "chapterId", "taskId", "topicId",
+        "notes", "focusRating", "archived", "createdAt", "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -612,6 +745,22 @@
     "/assistantMessages/{messageId}": {
       "schema": { "$ref": "#/entities/AssistantMessage" },
       "description": "Immutable AI Study Assistant messages belonging to an owned thread."
+    },
+    "/studyTasks/{taskId}": {
+      "schema": { "$ref": "#/entities/StudyTask" },
+      "description": "Actionable study tasks scoped to owner and workspace."
+    },
+    "/dailyReviews/{reviewId}": {
+      "schema": { "$ref": "#/entities/DailyReview" },
+      "description": "Daily planner intentions and explicit unfinished-task review logs."
+    },
+    "/scheduleEvents/{eventId}": {
+      "schema": { "$ref": "#/entities/ScheduleEvent" },
+      "description": "Timetable recurring blocks, deadlines, and tests/exams."
+    },
+    "/studySessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/StudySession" },
+      "description": "Logged focus timer, Pomodoro, and manual study sessions."
     },
     "/activityEvents/{eventId}": {
       "schema": { "$ref": "#/entities/ActivityEvent" },

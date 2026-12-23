@@ -443,7 +443,11 @@ export interface ActivityEvent {
     | 'studio_note'
     | 'ai_settings'
     | 'ai_assistant'
-    | 'settings';
+    | 'settings'
+    | 'task'
+    | 'schedule_event'
+    | 'study_session'
+    | 'daily_review';
   entityId?: string;
   entityTitle: string;
   createdAt?: Timestamp | null;
@@ -463,11 +467,11 @@ export const NAV_ITEMS: NavItemConfig[] = [
   { id: 'syllabus', label: 'Syllabus', group: 'Core', stage: 1, built: true },
   { id: 'notesStudio', label: 'Notes Studio', group: 'Core', stage: 2, built: true },
   { id: 'notes', label: 'Notes Library', group: 'Core', stage: 1, built: true },
-  { id: 'tasks', label: 'Tasks', group: 'Planning', stage: 3, built: false },
-  { id: 'planner', label: 'Daily Planner', group: 'Planning', stage: 3, built: false },
-  { id: 'timetable', label: 'Timetable', group: 'Planning', stage: 3, built: false },
-  { id: 'calendar', label: 'Calendar', group: 'Planning', stage: 3, built: false },
-  { id: 'sessions', label: 'Study Sessions', group: 'Planning', stage: 3, built: false },
+  { id: 'tasks', label: 'Tasks', group: 'Planning', stage: 3, built: true },
+  { id: 'planner', label: 'Daily Planner', group: 'Planning', stage: 3, built: true },
+  { id: 'timetable', label: 'Timetable', group: 'Planning', stage: 3, built: true },
+  { id: 'calendar', label: 'Calendar', group: 'Planning', stage: 3, built: true },
+  { id: 'sessions', label: 'Study Sessions', group: 'Planning', stage: 3, built: true },
   { id: 'revision', label: 'Revision Centre', group: 'Planning', stage: 3, built: false },
   { id: 'questions', label: 'Question Bank', group: 'Assessment', stage: 4, built: false },
   { id: 'mistakes', label: 'Mistake Notebook', group: 'Assessment', stage: 4, built: false },

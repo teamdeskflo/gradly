@@ -63,6 +63,11 @@ export interface RouteQuery {
   mode?: string;
   threadId?: string;
   resourceId?: string;
+  taskId?: string;
+  date?: string;
+  view?: string;
+  eventId?: string;
+  sessionId?: string;
 }
 
 export interface AppRoute {
@@ -267,6 +272,21 @@ export function parseHashRoute(hash: string): AppRoute {
   const resourceId = params.get('resourceId');
   if (resourceId) query.resourceId = resourceId;
 
+  const taskId = params.get('taskId');
+  if (taskId) query.taskId = taskId;
+
+  const date = params.get('date');
+  if (date) query.date = date;
+
+  const view = params.get('view');
+  if (view) query.view = view;
+
+  const eventId = params.get('eventId');
+  if (eventId) query.eventId = eventId;
+
+  const sessionId = params.get('sessionId');
+  if (sessionId) query.sessionId = sessionId;
+
   return { page, query };
 }
 
@@ -311,6 +331,11 @@ export function buildHashUrl(page: AppPageId, query: RouteQuery = {}): string {
   if (query.mode) params.set('mode', query.mode);
   if (query.threadId) params.set('threadId', query.threadId);
   if (query.resourceId) params.set('resourceId', query.resourceId);
+  if (query.taskId) params.set('taskId', query.taskId);
+  if (query.date) params.set('date', query.date);
+  if (query.view) params.set('view', query.view);
+  if (query.eventId) params.set('eventId', query.eventId);
+  if (query.sessionId) params.set('sessionId', query.sessionId);
 
   const qs = params.toString();
   return `#${path}${qs ? `?${qs}` : ''}`;

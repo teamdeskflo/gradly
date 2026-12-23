@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowRight, BookOpen, FileText, FolderOpen, Search, X } from 'lucide-react';
+import { ArrowRight, BookOpen, Calendar, CheckSquare, FileText, FolderOpen, Search, X } from 'lucide-react';
 import {
   type Chapter,
   NAV_ITEMS,
@@ -7,6 +7,7 @@ import {
   type Subject,
   type Topic,
 } from '../types/kmax';
+import type { ScheduleEventRecord, StudyTaskRecord } from '../types/planning';
 import { calculateChapterProgress, getNotesAvailability } from '../lib/calculations';
 
 interface GlobalSearchModalProps {
@@ -15,9 +16,13 @@ interface GlobalSearchModalProps {
   subjects: Subject[];
   chapters: Chapter[];
   topics: Topic[];
+  tasks?: StudyTaskRecord[];
+  scheduleEvents?: ScheduleEventRecord[];
   onNavigate: (section: NavSectionId) => void;
   onOpenChapter: (chapter: Chapter) => void;
   onOpenSubjectInSyllabus: (subjectId: string) => void;
+  onOpenTask?: (task: StudyTaskRecord) => void;
+  onOpenScheduleEvent?: (ev: ScheduleEventRecord) => void;
 }
 
 export function GlobalSearchModal({
@@ -26,9 +31,13 @@ export function GlobalSearchModal({
   subjects,
   chapters,
   topics,
+  tasks = [],
+  scheduleEvents = [],
   onNavigate,
   onOpenChapter,
   onOpenSubjectInSyllabus,
+  onOpenTask,
+  onOpenScheduleEvent,
 }: GlobalSearchModalProps) {
   const [queryText, setQueryText] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
@@ -83,8 +92,39 @@ export function GlobalSearchModal({
       ? topics.filter((t) => t.title.toLowerCase().includes(q)).slice(0, 8)
       : [];
 
-    return { matchedNav, matchedSubjects, matchedChapters, matchedTopics };
-  }, [q, subjects, chapters, topics, subjectMap]);
+    const matchedTasks = q
+      ? tasks
+          .filter(
+            (t) =>
+              !t.archived &&
+              (t.title.toLowerCase().includes(q) ||
+                t.description.toLowerCase().includes(q) ||
+                t.tags.some((tg) => tg.toLowerCase().includes(q)))
+          )
+          .slice(0, 6)
+      : [];
+
+    const matchedEvents = q
+      ? scheduleEvents
+          .filter(
+            (e) =>
+              !e.archived &&
+              (e.title.toLowerCase().includes(q) ||
+                e.syllabusScope.toLowerCase().includes(q) ||
+                e.notes.toLowerCase().includes(q))
+          )
+          .slice(0, 6)
+      : [];
+
+    return {
+      matchedNav,
+      matchedSubjects,
+      matchedChapters,
+      matchedTopics,
+      matchedTasks,
+      matchedEvents,
+    };
+  }, [q, subjects, chapters, topics, tasks, scheduleEvents, subjectMap]);
 
   if (!open) return null;
 
@@ -92,7 +132,9 @@ export function GlobalSearchModal({
     results.matchedNav.length > 0 ||
     results.matchedSubjects.length > 0 ||
     results.matchedChapters.length > 0 ||
-    results.matchedTopics.length > 0;
+    results.matchedTopics.length > 0 ||
+    results.matchedTasks.length > 0 ||
+    results.matchedEvents.length > 0;
 
   return (
     <div
@@ -113,7 +155,7 @@ export function GlobalSearchModal({
             type="text"
             value={queryText}
             onChange={(e) => setQueryText(e.target.value)}
-            placeholder="Search chapters, subjects, topics, tags, or pages…"
+            placeholder="Search chapters, subjects, tasks, tests, topics, or pages…"
             className="flex-1 bg-transparent text-[15px] text-[#292723] dark:text-[#F5F0E6] placeholder:text-[#665F54] dark:placeholder:text-[#A9A193] focus:outline-none"
           />
           <button
@@ -238,6 +280,69 @@ export function GlobalSearchModal({
                     )}
                   </span>
                   <BookOpen className="w-3.5 h-3.5 text-[#665F54] dark:text-[#A9A193] shrink-0" />
+                </button>
+              ))}
+            </div>
+          )}
+
+          {results.matchedTasks.length > 0 && (
+            <div>
+              <p className="px-3 py-1 text-[13px] font-medium text-[#665F54] dark:text-[#A9A193]">
+                Tasks
+              </p>
+              {results.matchedTasks.map((tk) => (
+                <button
+                  key={tk.id}
+                  type="button"
+                  onClick={() => {
+                    onOpenTask?.(tk);
+                    onClose();
+                  }}
+                  className="w-full flex items-center justify-between gap-3 px-3 py-2 text-left rounded-xl hover:bg-[#EAE2D3] dark:hover:bg-[#24221E] transition-colors"
+                >
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <CheckSquare className="w-4 h-4 text-[#FF6A00] shrink-0" />
+                    <span className="min-w-0">
+                      <span className="block text-[15px] font-medium text-[#292723] dark:text-[#F5F0E6] truncate">
+                        {tk.title}
+                      </span>
+                      <span className="block text-[13px] text-[#665F54] dark:text-[#A9A193] truncate">
+                        {tk.status} · {tk.priority}
+                        {tk.dueDate ? ` · Due ${tk.dueDate}` : ''}
+                      </span>
+                    </span>
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+
+          {results.matchedEvents.length > 0 && (
+            <div>
+              <p className="px-3 py-1 text-[13px] font-medium text-[#665F54] dark:text-[#A9A193]">
+                Schedule &amp; Tests
+              </p>
+              {results.matchedEvents.map((ev) => (
+                <button
+                  key={ev.id}
+                  type="button"
+                  onClick={() => {
+                    onOpenScheduleEvent?.(ev);
+                    onClose();
+                  }}
+                  className="w-full flex items-center justify-between gap-3 px-3 py-2 text-left rounded-xl hover:bg-[#EAE2D3] dark:hover:bg-[#24221E] transition-colors"
+                >
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <Calendar className="w-4 h-4 text-[#FF6A00] shrink-0" />
+                    <span className="min-w-0">
+                      <span className="block text-[15px] font-medium text-[#292723] dark:text-[#F5F0E6] truncate">
+                        {ev.title}
+                      </span>
+                      <span className="block text-[13px] text-[#665F54] dark:text-[#A9A193] truncate">
+                        {ev.date} {ev.startTime ? `· ${ev.startTime}` : ''}
+                      </span>
+                    </span>
+                  </span>
                 </button>
               ))}
             </div>

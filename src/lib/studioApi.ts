@@ -439,3 +439,89 @@ export async function askAssistantWithAi(
   return (await res.json()) as AssistantApiResponse;
 }
 
+export async function askAssistantStreamWithAi(
+  req: AssistantApiRequest,
+  callbacks: { onDelta: (chunk: string) => void },
+  signal?: AbortSignal
+): Promise<AssistantApiResponse> {
+  const headers = await getAuthHeaders({ 'Content-Type': 'application/json' });
+  const res = await fetch('/api/ai/assistant-stream', {
+    method: 'POST',
+    headers,
+    signal,
+    body: JSON.stringify(req),
+  });
+
+  if (!res.ok) {
+    throw await parseErrorResponse(res, 'Failed to start AI Assistant stream.');
+  }
+  if (!res.body) {
+    throw new Error('Streaming response body unavailable from server.');
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let finalResult: AssistantApiResponse | null = null;
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n');
+
+      let sepIdx = buffer.indexOf('\n\n');
+      while (sepIdx >= 0) {
+        const frame = buffer.slice(0, sepIdx);
+        buffer = buffer.slice(sepIdx + 2);
+
+        let eventName = 'message';
+        const dataLines: string[] = [];
+        for (const line of frame.split('\n')) {
+          if (line.startsWith('event:')) {
+            eventName = line.slice(6).trim();
+          } else if (line.startsWith('data:')) {
+            dataLines.push(line.slice(5).trim());
+          }
+        }
+        const dataStr = dataLines.join('\n');
+        if (dataStr) {
+          let parsed: Record<string, unknown> = {};
+          try {
+            parsed = JSON.parse(dataStr) as Record<string, unknown>;
+          } catch {
+            // ignore keepalive/malformed partial frame
+          }
+          if (eventName === 'delta' && typeof parsed.text === 'string') {
+            callbacks.onDelta(parsed.text);
+          } else if (eventName === 'done') {
+            finalResult = parsed as unknown as AssistantApiResponse;
+          } else if (eventName === 'error') {
+            throw new StudioAiApiError(
+              String(parsed.error || 'AI Assistant stream failed.'),
+              {
+                status: Number(parsed.status) || 502,
+                code: typeof parsed.code === 'string' ? parsed.code : undefined,
+                retryAfterSeconds:
+                  typeof parsed.retryAfterSeconds === 'number'
+                    ? parsed.retryAfterSeconds
+                    : undefined,
+              }
+            );
+          }
+        }
+
+        sepIdx = buffer.indexOf('\n\n');
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  if (!finalResult) {
+    throw new Error('Response ended before finishing. Click Retry to regenerate.');
+  }
+  return finalResult;
+}
+
+

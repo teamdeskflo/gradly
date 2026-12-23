@@ -4,7 +4,9 @@ import {
   ArchiveRestore,
   ArrowDown,
   ArrowUp,
+  Calendar,
   Check,
+  CheckSquare,
   ExternalLink,
   FileText,
   Pencil,
@@ -13,6 +15,7 @@ import {
   Plus,
   RotateCcw,
   Sparkles,
+  Timer,
   Trash2,
   X,
 } from 'lucide-react';
@@ -38,9 +41,16 @@ import {
   type AssistantMode,
   type AssistantThreadRecord,
 } from '../types/assistant';
+import type {
+  ScheduleEventRecord,
+  StudySessionRecord,
+  StudyTaskRecord,
+} from '../types/planning';
+import { formatShortDate } from '../lib/planningMath';
 import {
   calculateChapterProgress,
   deriveAutoStatus,
+  formatMinutes,
   formatTimestamp,
   getChapterNotesFlag,
   getMilestoneLabel,
@@ -125,6 +135,14 @@ interface ChapterDetailDrawerProps {
     options?: { mode?: AssistantMode; threadId?: string }
   ) => void;
   onUpdateSubject?: (subjectId: string, updates: Partial<Subject>) => Promise<void>;
+  tasks?: StudyTaskRecord[];
+  scheduleEvents?: ScheduleEventRecord[];
+  studySessions?: StudySessionRecord[];
+  onQuickCreateTask?: (chapter: Chapter, title: string) => Promise<void>;
+  onToggleTaskComplete?: (task: StudyTaskRecord) => Promise<void>;
+  onOpenTasksForChapter?: (chapter: Chapter, taskId?: string) => void;
+  onOpenCalendarForChapter?: (chapter: Chapter) => void;
+  onOpenSessionsForChapter?: (chapter: Chapter) => void;
 }
 
 const GROUPS = ['Learning', 'Practice', 'Assessment', 'Revision'] as const;
@@ -156,6 +174,14 @@ export function ChapterDetailDrawer({
   assistantThreads = [],
   onOpenAssistantForChapter,
   onUpdateSubject,
+  tasks = [],
+  scheduleEvents = [],
+  studySessions = [],
+  onQuickCreateTask,
+  onToggleTaskComplete,
+  onOpenTasksForChapter,
+  onOpenCalendarForChapter,
+  onOpenSessionsForChapter,
 }: ChapterDetailDrawerProps) {
   const [title, setTitle] = useState('');
   const [number, setNumber] = useState('');
@@ -179,6 +205,8 @@ export function ChapterDetailDrawer({
 
   const [newTopicTitle, setNewTopicTitle] = useState('');
   const [addingTopic, setAddingTopic] = useState(false);
+  const [newTaskTitle, setNewTaskTitle] = useState('');
+  const [addingTask, setAddingTask] = useState(false);
   const [editingTopicId, setEditingTopicId] = useState<string | null>(null);
   const [editingTopicTitle, setEditingTopicTitle] = useState('');
   const [showArchivedTopics, setShowArchivedTopics] = useState(false);
@@ -225,6 +253,31 @@ export function ChapterDetailDrawer({
         ? assistantThreads.filter((t) => !t.archived && t.chapterId === chapter.id)
         : [],
     [assistantThreads, chapter]
+  );
+
+  const chapterTasks = useMemo(
+    () => (chapter ? tasks.filter((t) => !t.archived && t.chapterId === chapter.id) : []),
+    [tasks, chapter]
+  );
+
+  const chapterEvents = useMemo(
+    () =>
+      chapter
+        ? scheduleEvents
+            .filter((e) => !e.archived && e.chapterId === chapter.id)
+            .sort((a, b) => a.date.localeCompare(b.date))
+        : [],
+    [scheduleEvents, chapter]
+  );
+
+  const chapterSessions = useMemo(
+    () =>
+      chapter
+        ? studySessions
+            .filter((s) => !s.archived && s.chapterId === chapter.id)
+            .sort((a, b) => (b.endedAtIso || b.sessionDate).localeCompare(a.endedAtIso || a.sessionDate))
+        : [],
+    [studySessions, chapter]
   );
 
   useEffect(() => {
@@ -913,6 +966,157 @@ export function ChapterDetailDrawer({
                     );
                   })}
                 </ul>
+              )}
+            </section>
+          )}
+
+          {/* Tasks, Schedule & Study Sessions */}
+          {(onQuickCreateTask || onOpenTasksForChapter || onOpenCalendarForChapter || onOpenSessionsForChapter) && (
+            <section className="pt-6 border-t border-[#DDD4C3] dark:border-[#2F2C27] space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="font-display text-[15px] font-semibold text-[#292723] dark:text-[#F5F0E6]">
+                    Tasks, Schedule &amp; Focus Sessions
+                  </h3>
+                  <p className="text-[12px] text-[#665F54] dark:text-[#A9A193] tabular-nums">
+                    {chapterTasks.filter((t) => t.status !== 'completed').length} open tasks ·{' '}
+                    {chapterEvents.length} scheduled item{chapterEvents.length === 1 ? '' : 's'} ·{' '}
+                    {chapterSessions.length} logged session{chapterSessions.length === 1 ? '' : 's'} ({formatMinutes(chapter.actualMinutes ?? 0)})
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 text-[12px] font-semibold">
+                  {onOpenTasksForChapter && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        requestClose();
+                        onOpenTasksForChapter(chapter);
+                      }}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[#DDD4C3] dark:border-[#2F2C27] hover:border-[#FF6A00]"
+                    >
+                      <CheckSquare className="w-3.5 h-3.5 text-[#FF6A00]" />
+                      Tasks
+                    </button>
+                  )}
+                  {onOpenCalendarForChapter && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        requestClose();
+                        onOpenCalendarForChapter(chapter);
+                      }}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[#DDD4C3] dark:border-[#2F2C27] hover:border-[#FF6A00]"
+                    >
+                      <Calendar className="w-3.5 h-3.5 text-[#FF6A00]" />
+                      Calendar
+                    </button>
+                  )}
+                  {onOpenSessionsForChapter && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        requestClose();
+                        onOpenSessionsForChapter(chapter);
+                      }}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[#DDD4C3] dark:border-[#2F2C27] hover:border-[#FF6A00]"
+                    >
+                      <Timer className="w-3.5 h-3.5 text-[#FF6A00]" />
+                      Pomodoro
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {onQuickCreateTask && (
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    const trimmed = newTaskTitle.trim();
+                    if (!trimmed) return;
+                    setAddingTask(true);
+                    try {
+                      await onQuickCreateTask(chapter, trimmed);
+                      setNewTaskTitle('');
+                    } finally {
+                      setAddingTask(false);
+                    }
+                  }}
+                  className="flex items-center gap-2"
+                >
+                  <input
+                    type="text"
+                    maxLength={160}
+                    value={newTaskTitle}
+                    onChange={(e) => setNewTaskTitle(e.target.value)}
+                    placeholder="Quick-add a task linked to this chapter…"
+                    className="flex-1 min-w-0 px-3 py-1.5 text-[14px] bg-[#F5F0E6] dark:bg-[#10100E] border border-[#DDD4C3] dark:border-[#2F2C27] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#FF6A00]/40 focus:border-[#FF6A00]"
+                  />
+                  <button
+                    type="submit"
+                    disabled={addingTask || !newTaskTitle.trim()}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 text-[13px] font-semibold bg-[#FF6A00] text-[#292723] rounded-lg disabled:opacity-40 whitespace-nowrap"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Task
+                  </button>
+                </form>
+              )}
+
+              {chapterTasks.length > 0 && (
+                <ul className="divide-y divide-[#DDD4C3]/70 dark:divide-[#2F2C27] border border-[#DDD4C3] dark:border-[#2F2C27] rounded-xl overflow-hidden bg-[#F5F0E6]/40 dark:bg-[#10100E]/40">
+                  {chapterTasks.slice(0, 5).map((tk) => (
+                    <li key={tk.id} className="px-3 py-2 flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0 flex-1">
+                        {onToggleTaskComplete && (
+                          <button
+                            type="button"
+                            onClick={() => onToggleTaskComplete(tk)}
+                            className={`w-4 h-4 rounded flex items-center justify-center border shrink-0 ${
+                              tk.status === 'completed'
+                                ? 'bg-[#FF6A00] border-[#FF6A00] text-[#292723]'
+                                : 'bg-[#FCF9F4] dark:bg-[#191815] border-[#DDD4C3] dark:border-[#2F2C27]'
+                            }`}
+                          >
+                            {tk.status === 'completed' && <Check className="w-3 h-3" />}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            requestClose();
+                            onOpenTasksForChapter?.(chapter, tk.id);
+                          }}
+                          className={`text-[13px] font-medium truncate text-left hover:text-[#FF6A00] ${
+                            tk.status === 'completed' ? 'line-through opacity-60' : ''
+                          }`}
+                        >
+                          {tk.title}
+                        </button>
+                      </div>
+                      <span className="text-[11px] text-[#665F54] dark:text-[#A9A193] shrink-0">
+                        {tk.dueDate ? formatShortDate(tk.dueDate) : tk.priority}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+
+              {chapterEvents.length > 0 && (
+                <div className="flex flex-wrap gap-2">
+                  {chapterEvents.slice(0, 4).map((ev) => (
+                    <button
+                      key={ev.id}
+                      type="button"
+                      onClick={() => {
+                        requestClose();
+                        onOpenCalendarForChapter?.(chapter);
+                      }}
+                      className="text-[12px] px-2.5 py-1 rounded-lg border border-[#DDD4C3] dark:border-[#2F2C27] bg-[#F5F0E6] dark:bg-[#10100E] hover:border-[#FF6A00]"
+                    >
+                      {ev.title} · {formatShortDate(ev.date)}
+                    </button>
+                  ))}
+                </div>
               )}
             </section>
           )}
