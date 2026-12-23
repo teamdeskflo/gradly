@@ -23,6 +23,7 @@
         "activeWorkspaceId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]*$" },
         "theme": { "type": "string", "enum": ["light", "dark", "system"] },
         "sidebarCollapsed": { "type": "boolean" },
+        "accountRole": { "type": "string", "enum": ["student", "viewer"] },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -753,6 +754,93 @@
         "action", "scheduledForDate", "nextDueDate", "confidenceBefore", "confidenceAfter",
         "intervalDaysUsed", "reason", "createdAt"
       ]
+    },
+    "ProgressInvite": {
+      "title": "ProgressInvite",
+      "description": "Single-use 48-hour invite code allowing a parent or teacher to request read-only analytics access.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "minLength": 8, "maxLength": 16, "pattern": "^[A-Z0-9]+$" },
+        "studentUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspaceName": { "type": "string", "maxLength": 100 },
+        "studentName": { "type": "string", "maxLength": 100 },
+        "grade": { "type": "string", "maxLength": 60 },
+        "role": { "type": "string", "enum": ["parent", "teacher"] },
+        "allowedSubjectIds": { "type": "array" },
+        "status": { "type": "string", "enum": ["active", "used", "revoked"] },
+        "usedByUid": { "type": "string", "maxLength": 128 },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "code", "studentUid", "workspaceId", "workspaceName", "studentName", "grade",
+        "role", "allowedSubjectIds", "status", "usedByUid", "expiresAt", "createdAt", "updatedAt"
+      ]
+    },
+    "ProgressLink": {
+      "title": "ProgressLink",
+      "description": "Student-approved read-only analytics access grant for a parent or teacher viewer.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspaceName": { "type": "string", "maxLength": 100 },
+        "studentName": { "type": "string", "maxLength": 100 },
+        "grade": { "type": "string", "maxLength": 60 },
+        "viewerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "viewerName": { "type": "string", "maxLength": 100 },
+        "viewerEmail": { "type": "string", "maxLength": 254 },
+        "role": { "type": "string", "enum": ["parent", "teacher"] },
+        "allowedSubjectIds": { "type": "array" },
+        "inviteCode": { "type": "string", "minLength": 8, "maxLength": 16, "pattern": "^[A-Z0-9]+$" },
+        "status": { "type": "string", "enum": ["pending", "approved", "declined", "removed"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "studentUid", "workspaceId", "workspaceName", "studentName", "grade",
+        "viewerUid", "viewerName", "viewerEmail", "role", "allowedSubjectIds",
+        "inviteCode", "status", "createdAt", "updatedAt"
+      ]
+    },
+    "AnalyticsWorkspaceSnapshot": {
+      "title": "AnalyticsWorkspaceSnapshot",
+      "description": "Compact, PII-free workspace metadata snapshot readable by approved viewers.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "maxLength": 100 },
+        "studentName": { "type": "string", "maxLength": 100 },
+        "grade": { "type": "string", "maxLength": 60 },
+        "academicYear": { "type": "string", "maxLength": 40 },
+        "board": { "type": "string", "maxLength": 100 },
+        "examName": { "type": "string", "maxLength": 100 },
+        "examDate": { "type": "string", "maxLength": 20 },
+        "contentHash": { "type": "string", "maxLength": 32 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "workspaceId", "name", "studentName", "grade", "contentHash", "updatedAt"]
+    },
+    "AnalyticsSubjectSnapshot": {
+      "title": "AnalyticsSubjectSnapshot",
+      "description": "Compact per-subject analytics snapshot strictly gated by viewer role and teacher allowedSubjectIds.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subjectId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "isUnassigned": { "type": "boolean" },
+        "chapters": { "type": "array" },
+        "studySessions": { "type": "array" },
+        "scheduleEvents": { "type": "array" },
+        "contentHash": { "type": "string", "maxLength": 32 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "workspaceId", "subjectId", "isUnassigned", "chapters", "studySessions", "scheduleEvents", "contentHash", "updatedAt"]
     }
   },
   "firestore": {
@@ -851,6 +939,22 @@
     "/activityEvents/{eventId}": {
       "schema": { "$ref": "#/entities/ActivityEvent" },
       "description": "Real user activity log entries."
+    },
+    "/progressInvites/{inviteCode}": {
+      "schema": { "$ref": "#/entities/ProgressInvite" },
+      "description": "Single-use 48-hour invite codes created by students for parent/teacher access."
+    },
+    "/progressLinks/{linkId}": {
+      "schema": { "$ref": "#/entities/ProgressLink" },
+      "description": "Authoritative student-approved access grants between students and parent/teacher viewers."
+    },
+    "/analyticsSnapshots/{workspaceId}": {
+      "schema": { "$ref": "#/entities/AnalyticsWorkspaceSnapshot" },
+      "description": "PII-free workspace analytics metadata readable only by owner or approved viewers."
+    },
+    "/analyticsSnapshots/{workspaceId}/subjects/{subjectId}": {
+      "schema": { "$ref": "#/entities/AnalyticsSubjectSnapshot" },
+      "description": "Per-subject analytics snapshot scoped to owner, approved parents, or approved teachers for allowedSubjectIds only."
     }
   }
 }

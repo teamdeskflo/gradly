@@ -211,6 +211,7 @@ export interface UserSettings {
   activeWorkspaceId: string;
   theme: ThemePreference;
   sidebarCollapsed?: boolean;
+  accountRole?: 'student' | 'viewer';
   createdAt?: Timestamp | null;
   updatedAt?: Timestamp | null;
 }

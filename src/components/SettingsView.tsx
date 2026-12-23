@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Archive, ArchiveRestore, Check, Download, Eye, EyeOff, Link2, LogOut, Plus, ShieldCheck } from 'lucide-react';
+import { Archive, ArchiveRestore, Check, Download, Eye, EyeOff, Link2, LogOut, Plus, Share2, ShieldCheck } from 'lucide-react';
 import {
   type Chapter,
   type NavSectionId,
@@ -11,10 +11,12 @@ import {
   type Workspace,
 } from '../types/kmax';
 import type { PreferredAiProvider, UserAiSettings } from '../types/notesStudio';
+import type { ProgressInvite, ProgressLink, ViewerRole } from '../types/sharing';
 import { formatAuthError, getFirebaseProjectInfo } from '../lib/firebase';
 import { buildWorkspaceBackupJson } from '../lib/firestoreService';
 import { AiProviderSettingsCard } from './AiProviderSettingsCard';
 import { Breadcrumbs } from './Breadcrumbs';
+import { ShareProgressPanel } from './ShareProgressModal';
 
 interface SettingsViewProps {
   workspace: Workspace;
@@ -64,6 +66,16 @@ interface SettingsViewProps {
       lastTestOk: boolean;
     }>
   ) => Promise<void>;
+  shareInvites?: ProgressInvite[];
+  shareLinks?: ProgressLink[];
+  onCreateShareInvite?: (role: ViewerRole, allowedSubjectIds: string[]) => Promise<ProgressInvite | null>;
+  onRevokeShareInvite?: (code: string) => Promise<void>;
+  onApproveShareLink?: (linkId: string) => Promise<void>;
+  onDeclineShareLink?: (linkId: string) => Promise<void>;
+  onRemoveShareLink?: (linkId: string) => Promise<void>;
+  onUpdateTeacherShareSubjects?: (linkId: string, allowedSubjectIds: string[]) => Promise<void>;
+  onOpenShareModal?: () => void;
+  onNotify?: (message: string, variant?: 'success' | 'error' | 'info') => void;
 }
 
 export function SettingsView({
@@ -90,6 +102,16 @@ export function SettingsView({
   onBack,
   aiSettings,
   onUpdateAiSettings,
+  shareInvites = [],
+  shareLinks = [],
+  onCreateShareInvite,
+  onRevokeShareInvite,
+  onApproveShareLink,
+  onDeclineShareLink,
+  onRemoveShareLink,
+  onUpdateTeacherShareSubjects,
+  onOpenShareModal,
+  onNotify,
 }: SettingsViewProps) {
   const [name, setName] = useState(workspace.name);
   const [studentName, setStudentName] = useState(workspace.studentName ?? userDisplayName);
@@ -743,6 +765,50 @@ export function SettingsView({
           )}
         </div>
       </section>
+
+      {onCreateShareInvite &&
+        onRevokeShareInvite &&
+        onApproveShareLink &&
+        onDeclineShareLink &&
+        onRemoveShareLink &&
+        onUpdateTeacherShareSubjects &&
+        onNotify && (
+          <section className="rounded-2xl border border-[#DDD4C3] bg-[#FCF9F4] p-5 sm:p-6 dark:border-[#2F2C27] dark:bg-[#191815] space-y-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h2 className="font-[Outfit,sans-serif] text-[17px] font-semibold text-[#292723] dark:text-[#F5F0E6]">
+                  Share progress &amp; access
+                </h2>
+                <p className="mt-1 text-[13px] text-[#665F54] dark:text-[#A9A193]">
+                  Invite parents or teachers with single-use 48-hour links and manage who can view your Analytics.
+                </p>
+              </div>
+              {onOpenShareModal && (
+                <button
+                  type="button"
+                  onClick={onOpenShareModal}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#FF6A00] px-3.5 py-2 text-[13px] font-semibold text-white hover:opacity-95"
+                >
+                  <Share2 className="h-4 w-4" />
+                  Share progress
+                </button>
+              )}
+            </div>
+
+            <ShareProgressPanel
+              subjects={subjects}
+              invites={shareInvites}
+              links={shareLinks}
+              onCreateInvite={onCreateShareInvite}
+              onRevokeInvite={onRevokeShareInvite}
+              onApproveLink={onApproveShareLink}
+              onDeclineLink={onDeclineShareLink}
+              onRemoveLink={onRemoveShareLink}
+              onUpdateTeacherSubjects={onUpdateTeacherShareSubjects}
+              onNotify={onNotify}
+            />
+          </section>
+        )}
     </div>
   );
 }

@@ -36,6 +36,7 @@ import {
   Target,
   AlertCircle,
   HelpCircle,
+  Share2,
 } from 'lucide-react';
 import type {
   Workspace,
@@ -49,6 +50,7 @@ import type {
   StudyTaskRecord,
 } from '../types/planning';
 import type { AppPageId } from '../lib/router';
+import type { ProgressLink, ViewerRole } from '../types/sharing';
 
 // ---------------------------------------------------------------------------
 // Types & Constants
@@ -69,6 +71,13 @@ interface ParentTeacherAnalyticsViewProps {
   onNavigateRoute: (page: AppPageId, query?: Record<string, string>) => void;
   onOpenChapter?: (chapter: Chapter) => void;
   onBack?: () => void;
+  isViewer?: boolean;
+  viewerRole?: ViewerRole;
+  viewerStudents?: ProgressLink[];
+  selectedLinkId?: string;
+  onSelectViewerStudent?: (linkId: string) => void;
+  onOpenShareModal?: () => void;
+  pendingRequestsCount?: number;
 }
 
 const BRAND_ORANGE = '#FF6A00';
@@ -313,6 +322,13 @@ export function ParentTeacherAnalyticsView({
   onNavigateRoute,
   onOpenChapter,
   onBack,
+  isViewer = false,
+  viewerRole,
+  viewerStudents = [],
+  selectedLinkId,
+  onSelectViewerStudent,
+  onOpenShareModal,
+  pendingRequestsCount = 0,
 }: ParentTeacherAnalyticsViewProps) {
   // State
   const [dateRange, setDateRange] = useState<DateRangePreset>('30d');
@@ -853,7 +869,81 @@ export function ParentTeacherAnalyticsView({
 
           {/* Student Switcher / Name */}
           <div className="relative">
-            {workspaces.length > 1 && onSwitchWorkspace ? (
+            {isViewer && viewerStudents.length > 1 && onSelectViewerStudent ? (
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setWorkspaceDropdownOpen((prev) => !prev)}
+                  className="flex items-center gap-2 group text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6A00] rounded-lg px-1 -mx-1"
+                >
+                  <div>
+                    <div className="flex items-center gap-1.5">
+                      <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-[#292723] dark:text-[#F5F0E6]">
+                        {studentName}
+                      </h1>
+                      <ChevronDown className="w-4 h-4 text-[#665F54] dark:text-[#A9A193] group-hover:text-[#FF6A00] transition-colors" />
+                    </div>
+                    <p className="text-[13px] text-[#665F54] dark:text-[#A9A193] font-medium flex flex-wrap items-center gap-2 mt-0.5">
+                      <span>{workspace.grade ? `Grade ${workspace.grade}` : 'Student'}</span>
+                      <span aria-hidden="true">·</span>
+                      <span>
+                        {viewerRole === 'teacher'
+                          ? `Teacher view (${subjects.length} ${subjects.length === 1 ? 'subject' : 'subjects'})`
+                          : 'Parent view'}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span className="text-[#10B981] font-semibold">{lastActiveText}</span>
+                    </p>
+                  </div>
+                </button>
+
+                {workspaceDropdownOpen && (
+                  <>
+                    <div
+                      className="fixed inset-0 z-30"
+                      onClick={() => setWorkspaceDropdownOpen(false)}
+                    />
+                    <div className="absolute left-0 top-full mt-2 w-72 bg-[#FCF9F4] dark:bg-[#191815] border border-[#DDD4C3] dark:border-[#2F2C27] rounded-2xl shadow-xl z-40 p-2 overflow-hidden animate-in fade-in-50 zoom-in-95">
+                      <div className="text-[11px] font-semibold uppercase tracking-wider text-[#665F54] dark:text-[#A9A193] px-3 py-1.5">
+                        Switch Student
+                      </div>
+                      <div className="space-y-1">
+                        {viewerStudents.map((link) => {
+                          const isActive = link.id === selectedLinkId;
+                          return (
+                            <button
+                              key={link.id}
+                              type="button"
+                              onClick={() => {
+                                onSelectViewerStudent(link.id);
+                                setWorkspaceDropdownOpen(false);
+                              }}
+                              className={`w-full text-left px-3 py-2 rounded-xl text-sm font-medium flex items-center justify-between transition-colors ${
+                                isActive
+                                  ? 'bg-[#FF6A00] text-[#292723] font-semibold'
+                                  : 'text-[#292723] dark:text-[#F5F0E6] hover:bg-[#EAE2D3] dark:hover:bg-[#24221E]'
+                              }`}
+                            >
+                              <div className="min-w-0">
+                                <div className="truncate">{link.studentName || 'Student'}</div>
+                                <div
+                                  className={`text-xs truncate ${
+                                    isActive ? 'text-[#292723]/80' : 'text-[#665F54] dark:text-[#A9A193]'
+                                  }`}
+                                >
+                                  {link.workspaceName} · {link.role === 'teacher' ? 'Teacher' : 'Parent'}
+                                </div>
+                              </div>
+                              {isActive && <CheckCircle2 className="w-4 h-4 shrink-0" />}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </>
+                )}
+              </div>
+            ) : !isViewer && workspaces.length > 1 && onSwitchWorkspace ? (
               <div className="relative">
                 <button
                   type="button"
@@ -929,8 +1019,18 @@ export function ParentTeacherAnalyticsView({
                 <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-[#292723] dark:text-[#F5F0E6]">
                   {studentName}
                 </h1>
-                <p className="text-[13px] text-[#665F54] dark:text-[#A9A193] font-medium flex items-center gap-2 mt-0.5">
+                <p className="text-[13px] text-[#665F54] dark:text-[#A9A193] font-medium flex flex-wrap items-center gap-2 mt-0.5">
                   <span>{workspace.grade ? `Grade ${workspace.grade}` : 'Student Dashboard'}</span>
+                  {isViewer && viewerRole && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span>
+                        {viewerRole === 'teacher'
+                          ? `Teacher view (${subjects.length} ${subjects.length === 1 ? 'subject' : 'subjects'})`
+                          : 'Parent view'}
+                      </span>
+                    </>
+                  )}
                   <span aria-hidden="true">·</span>
                   <span className="text-[#10B981] font-semibold">{lastActiveText}</span>
                 </p>
@@ -939,8 +1039,24 @@ export function ParentTeacherAnalyticsView({
           </div>
         </div>
 
-        {/* Date Range Selector Segmented Buttons */}
-        <div className="flex items-center gap-2 self-start md:self-auto">
+        {/* Share Progress + Date Range Selector Segmented Buttons */}
+        <div className="flex flex-wrap items-center gap-2 self-start md:self-auto">
+          {!isViewer && onOpenShareModal && (
+            <button
+              type="button"
+              onClick={onOpenShareModal}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#FF6A00] hover:bg-[#e86000] text-white text-xs font-semibold transition-colors shadow-sm"
+            >
+              <Share2 className="w-3.5 h-3.5" />
+              <span>Share progress</span>
+              {pendingRequestsCount > 0 && (
+                <span className="ml-0.5 rounded-full bg-white/25 px-1.5 py-0.5 text-[10px] font-bold leading-none">
+                  {pendingRequestsCount}
+                </span>
+              )}
+            </button>
+          )}
+
           <div className="flex items-center p-1 bg-[#EAE2D3] dark:bg-[#24221E] rounded-xl border border-[#DDD4C3] dark:border-[#2F2C27]">
             {(
               [
@@ -1147,14 +1263,16 @@ export function ParentTeacherAnalyticsView({
                   Upcoming
                 </span>
               </div>
-              <button
-                type="button"
-                onClick={() => onNavigateRoute('syllabus')}
-                className="inline-flex items-center gap-1 font-semibold text-[#FF6A00] hover:text-[#e55f00] transition-colors"
-              >
-                <span>View Syllabus</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
+              {!isViewer && (
+                <button
+                  type="button"
+                  onClick={() => onNavigateRoute('syllabus')}
+                  className="inline-flex items-center gap-1 font-semibold text-[#FF6A00] hover:text-[#e55f00] transition-colors"
+                >
+                  <span>View Syllabus</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              )}
             </div>
           </div>
         </div>
@@ -1249,13 +1367,15 @@ export function ParentTeacherAnalyticsView({
                 <p className="text-xs text-[#665F54] dark:text-[#A9A193] mt-1 max-w-sm">
                   Sessions started from the focus timer or logged manually in Study Sessions will visualize here.
                 </p>
-                <button
-                  type="button"
-                  onClick={() => onNavigateRoute('sessions')}
-                  className="mt-3 px-3.5 py-1.5 rounded-xl bg-[#FF6A00] text-[#292723] text-xs font-semibold hover:bg-[#e55f00] transition-colors"
-                >
-                  Start Focus Timer
-                </button>
+                {!isViewer && (
+                  <button
+                    type="button"
+                    onClick={() => onNavigateRoute('sessions')}
+                    className="mt-3 px-3.5 py-1.5 rounded-xl bg-[#FF6A00] text-[#292723] text-xs font-semibold hover:bg-[#e55f00] transition-colors"
+                  >
+                    Start Focus Timer
+                  </button>
+                )}
               </div>
             ) : (
               <ResponsiveContainer width="100%" height="100%">
@@ -1444,13 +1564,15 @@ export function ParentTeacherAnalyticsView({
                 <p className="text-xs text-[#665F54] dark:text-[#A9A193] mt-1 max-w-sm">
                   Record test and exam marks in the Timetable or Calendar to monitor accuracy trajectories over time.
                 </p>
-                <button
-                  type="button"
-                  onClick={() => onNavigateRoute('calendar')}
-                  className="mt-3 px-3.5 py-1.5 rounded-xl bg-[#FF6A00] text-[#292723] text-xs font-semibold hover:bg-[#e55f00] transition-colors"
-                >
-                  Log Test in Calendar
-                </button>
+                {!isViewer && (
+                  <button
+                    type="button"
+                    onClick={() => onNavigateRoute('calendar')}
+                    className="mt-3 px-3.5 py-1.5 rounded-xl bg-[#FF6A00] text-[#292723] text-xs font-semibold hover:bg-[#e55f00] transition-colors"
+                  >
+                    Log Test in Calendar
+                  </button>
+                )}
               </div>
             ) : (
               <ResponsiveContainer width="100%" height="100%">
@@ -1538,8 +1660,16 @@ export function ParentTeacherAnalyticsView({
               subjectProgressList.map(({ subject, total, completed, pct }) => (
                 <div
                   key={subject.id}
-                  onClick={() => onNavigateRoute('subjectWorkspace', { subject: subject.id, tab: 'syllabus' })}
-                  className="group cursor-pointer p-2.5 rounded-xl hover:bg-[#EAE2D3]/50 dark:hover:bg-[#24221E]/50 transition-colors"
+                  onClick={
+                    isViewer
+                      ? undefined
+                      : () => onNavigateRoute('subjectWorkspace', { subject: subject.id, tab: 'syllabus' })
+                  }
+                  className={`group p-2.5 rounded-xl transition-colors ${
+                    isViewer
+                      ? ''
+                      : 'cursor-pointer hover:bg-[#EAE2D3]/50 dark:hover:bg-[#24221E]/50'
+                  }`}
                 >
                   <div className="flex items-center justify-between text-xs mb-1.5">
                     <div className="flex items-center gap-2">
@@ -1710,14 +1840,16 @@ export function ParentTeacherAnalyticsView({
               Recent Tests & Exams
             </h3>
           </div>
-          <button
-            type="button"
-            onClick={() => onNavigateRoute('calendar')}
-            className="self-start sm:self-auto text-xs font-semibold text-[#FF6A00] hover:text-[#e55f00] flex items-center gap-1 transition-colors"
-          >
-            <span>Open Assessments Calendar</span>
-            <ArrowRight className="w-3.5 h-3.5" />
-          </button>
+          {!isViewer && (
+            <button
+              type="button"
+              onClick={() => onNavigateRoute('calendar')}
+              className="self-start sm:self-auto text-xs font-semibold text-[#FF6A00] hover:text-[#e55f00] flex items-center gap-1 transition-colors"
+            >
+              <span>Open Assessments Calendar</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          )}
         </div>
 
         {allTestsWithScores.length === 0 ? (
@@ -1760,7 +1892,7 @@ export function ParentTeacherAnalyticsView({
                       <td className="py-3 px-3 font-semibold text-[#292723] dark:text-[#F5F0E6]">
                         {(() => {
                           const linkedChapter = chapters.find((c) => c.id === t.chapterId);
-                          if (linkedChapter && onOpenChapter) {
+                          if (!isViewer && linkedChapter && onOpenChapter) {
                             return (
                               <button
                                 type="button"
@@ -1861,7 +1993,7 @@ export function ParentTeacherAnalyticsView({
       {/* Mobile-Only Floating Charcoal Pill Bottom Nav */}
       {/* ------------------------------------------------------------------- */}
       <nav
-        aria-label="Parent & Teacher Navigation"
+        aria-label="Analytics Navigation"
         className="lg:hidden fixed bottom-5 left-1/2 -translate-x-1/2 z-40 bg-[#292723] text-[#FCF9F4] rounded-full px-5 py-2.5 shadow-2xl flex items-center gap-6 text-[12px] font-semibold border border-[#3D3934]"
       >
         <button

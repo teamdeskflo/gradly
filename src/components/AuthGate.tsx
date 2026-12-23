@@ -15,6 +15,7 @@ import {
 import type { User } from 'firebase/auth';
 import type { ThemePreference } from '../types/kmax';
 import { getPasswordStrength } from '../lib/firebase';
+import { normalizeInviteCode } from '../lib/sharingService';
 import { GradlyLogo } from './GradlyLogo';
 
 export interface AuthFormSuccess {
@@ -25,6 +26,10 @@ export interface AuthFormSuccess {
 interface AuthGateProps {
   pendingVerificationUser: User | null;
   pendingLinkEmail: string | null;
+  authRole?: 'student' | 'viewer';
+  onChangeAuthRole?: (role: 'student' | 'viewer') => void;
+  inviteCode?: string;
+  onChangeInviteCode?: (code: string) => void;
   onSignInGoogle: (rememberMe: boolean) => Promise<void>;
   onSignInEmail: (email: string, password: string, rememberMe: boolean) => Promise<void>;
   onSignUpEmail: (name: string, email: string, password: string, rememberMe: boolean) => Promise<void>;
@@ -71,6 +76,10 @@ function GoogleIcon() {
 export function AuthGate({
   pendingVerificationUser,
   pendingLinkEmail,
+  authRole = 'student',
+  onChangeAuthRole,
+  inviteCode = '',
+  onChangeInviteCode,
   onSignInGoogle,
   onSignInEmail,
   onSignUpEmail,
@@ -420,10 +429,58 @@ export function AuthGate({
               </div>
             ) : (
               /* Main Sign Up / Sign In Form (no card box, no tabs) */
-              <div className="space-y-5">
-                <h1 className="font-display text-[32px] sm:text-[34px] font-bold leading-[1.12] tracking-[-0.025em] text-[#292723] dark:text-[#F5F0E6] text-center [text-wrap:balance]">
-                  {tab === 'signup' ? 'Hi, welcome!' : 'Welcome back!'}
-                </h1>
+              <div className="space-y-4">
+                <div className="space-y-1.5 text-center">
+                  <h1 className="font-display text-[32px] sm:text-[34px] font-bold leading-[1.12] tracking-[-0.025em] text-[#292723] dark:text-[#F5F0E6] [text-wrap:balance]">
+                    {authRole === 'viewer'
+                      ? tab === 'signup'
+                        ? 'Parent & teacher access'
+                        : 'Viewer sign in'
+                      : tab === 'signup'
+                        ? 'Hi, welcome!'
+                        : 'Welcome back!'}
+                  </h1>
+                  {authRole === 'viewer' && (
+                    <p className="text-[13px] text-[#665F54] dark:text-[#A9A193] leading-relaxed">
+                      View read-only progress after the student approves your invite code.
+                    </p>
+                  )}
+                </div>
+
+                {authRole === 'viewer' && (
+                  <div className="rounded-[12px] border border-[#FF6A00]/50 bg-[#FFF4EB] px-3.5 py-3 dark:border-[#FF6A00]/40 dark:bg-[#2B1B10]">
+                    <div className="flex items-center justify-between gap-2 mb-1.5">
+                      <label
+                        htmlFor="auth-invite-code"
+                        className="text-[12px] font-semibold text-[#292723] dark:text-[#F5F0E6]"
+                      >
+                        Student invite code
+                      </label>
+                      {onChangeAuthRole && (
+                        <button
+                          type="button"
+                          onClick={() => onChangeAuthRole('student')}
+                          className="text-[11px] font-semibold text-[#665F54] hover:text-[#292723] dark:text-[#CFC8BC] dark:hover:text-[#F5F0E6] underline underline-offset-2"
+                        >
+                          I&apos;m a student
+                        </button>
+                      )}
+                    </div>
+                    <input
+                      id="auth-invite-code"
+                      type="text"
+                      value={inviteCode}
+                      onChange={(e) => onChangeInviteCode?.(normalizeInviteCode(e.target.value))}
+                      placeholder="Enter invite code (optional now)"
+                      autoComplete="off"
+                      disabled={isBusy}
+                      className="w-full h-10 px-3 font-mono text-[14px] uppercase tracking-[0.12em] bg-[#FCF9F4] dark:bg-[#191815] text-[#292723] dark:text-[#F5F0E6] placeholder:font-sans placeholder:tracking-normal placeholder:text-[#8E8577] border border-[#DDD4C3] dark:border-[#4B443A] rounded-[9px] focus:outline-none focus:border-[#FF6A00]"
+                    />
+                    <p className="mt-1.5 text-[11px] text-[#665F54] dark:text-[#A9A193]">
+                      Saved automatically through email or Google sign-in.
+                    </p>
+                  </div>
+                )}
 
                 {pendingLinkEmail && (
                   <div
@@ -671,6 +728,19 @@ export function AuthGate({
                   )}
                   {busyAction === 'google' ? 'Opening Google…' : 'Continue with Google'}
                 </button>
+
+                {onChangeAuthRole && authRole !== 'viewer' && (
+                  <p className="text-center text-[13px] text-[#665F54] dark:text-[#A9A193]">
+                    <button
+                      type="button"
+                      onClick={() => onChangeAuthRole('viewer')}
+                      disabled={isBusy}
+                      className="font-semibold text-[#292723] dark:text-[#F5F0E6] underline underline-offset-4 hover:text-[#FF6A00] dark:hover:text-[#FF6A00] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6A00] rounded"
+                    >
+                      I&apos;m a parent or teacher
+                    </button>
+                  </p>
+                )}
               </div>
             )}
           </div>

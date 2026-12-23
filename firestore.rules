@@ -203,14 +203,171 @@ service cloud.firestore {
         && data.updatedAt == request.time;
     }
 
+    function isValidAccountRole(r) {
+      return r == 'student' || r == 'viewer';
+    }
+
+    function isValidViewerRole(r) {
+      return r == 'parent' || r == 'teacher';
+    }
+
+    function isValidInviteCode(code) {
+      return code is string && code.size() >= 8 && code.size() <= 16 && code.matches('^[A-Z0-9]+$');
+    }
+
+    function viewerLinkPath(wsId) {
+      return /databases/$(database)/documents/progressLinks/$(wsId + '_' + request.auth.uid);
+    }
+
+    function hasViewerLink(wsId) {
+      return isValidId(wsId) && exists(viewerLinkPath(wsId));
+    }
+
+    function getViewerLink(wsId) {
+      return get(viewerLinkPath(wsId)).data;
+    }
+
+    function isApprovedViewer(wsId) {
+      return hasViewerLink(wsId)
+        && getViewerLink(wsId).status == 'approved'
+        && getViewerLink(wsId).viewerUid == request.auth.uid;
+    }
+
+    function isApprovedParent(wsId) {
+      return isApprovedViewer(wsId) && getViewerLink(wsId).role == 'parent';
+    }
+
+    function isApprovedTeacher(wsId) {
+      return isApprovedViewer(wsId) && getViewerLink(wsId).role == 'teacher';
+    }
+
+    function isRedeemedInviteValidForLink(code, linkData) {
+      return isValidInviteCode(code)
+        && exists(/databases/$(database)/documents/progressInvites/$(code))
+        && get(/databases/$(database)/documents/progressInvites/$(code)).data.status == 'active'
+        && get(/databases/$(database)/documents/progressInvites/$(code)).data.usedByUid == ''
+        && request.time < get(/databases/$(database)/documents/progressInvites/$(code)).data.expiresAt
+        && get(/databases/$(database)/documents/progressInvites/$(code)).data.studentUid == linkData.studentUid
+        && get(/databases/$(database)/documents/progressInvites/$(code)).data.workspaceId == linkData.workspaceId
+        && get(/databases/$(database)/documents/progressInvites/$(code)).data.role == linkData.role
+        && get(/databases/$(database)/documents/progressInvites/$(code)).data.allowedSubjectIds == linkData.allowedSubjectIds
+        && existsAfter(/databases/$(database)/documents/progressInvites/$(code))
+        && getAfter(/databases/$(database)/documents/progressInvites/$(code)).data.status == 'used'
+        && getAfter(/databases/$(database)/documents/progressInvites/$(code)).data.usedByUid == request.auth.uid;
+    }
+
     function isValidUserSettings(data) {
       return data.keys().hasAll(['ownerId', 'activeWorkspaceId', 'theme', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['ownerId', 'activeWorkspaceId', 'theme', 'sidebarCollapsed', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'activeWorkspaceId', 'theme', 'sidebarCollapsed', 'accountRole', 'createdAt', 'updatedAt'])
         && data.ownerId == request.auth.uid
         && isOptionalId(data.activeWorkspaceId)
         && isValidTheme(data.theme)
         && (!('sidebarCollapsed' in data) || data.sidebarCollapsed is bool)
+        && (!('accountRole' in data) || isValidAccountRole(data.accountRole))
         && data.createdAt == request.time
+        && data.updatedAt == request.time;
+    }
+
+    function isValidProgressInvite(data, inviteCode) {
+      return data.keys().hasAll([
+          'code', 'studentUid', 'workspaceId', 'workspaceName', 'studentName', 'grade',
+          'role', 'allowedSubjectIds', 'status', 'usedByUid', 'expiresAt', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'code', 'studentUid', 'workspaceId', 'workspaceName', 'studentName', 'grade',
+          'role', 'allowedSubjectIds', 'status', 'usedByUid', 'expiresAt', 'createdAt', 'updatedAt'
+        ])
+        && isValidInviteCode(inviteCode)
+        && data.code == inviteCode
+        && data.studentUid == request.auth.uid
+        && isOwnedWorkspace(data.workspaceId)
+        && data.workspaceName is string && data.workspaceName.size() <= 100
+        && data.studentName is string && data.studentName.size() <= 100
+        && data.grade is string && data.grade.size() <= 60
+        && isValidViewerRole(data.role)
+        && data.allowedSubjectIds is list
+        && ((data.role == 'parent' && data.allowedSubjectIds.size() == 0)
+          || (data.role == 'teacher' && data.allowedSubjectIds.size() >= 1 && data.allowedSubjectIds.size() <= 30))
+        && data.status == 'active'
+        && data.usedByUid == ''
+        && data.expiresAt is timestamp
+        && data.expiresAt > request.time
+        && data.expiresAt <= request.time + duration.value(49, 'h')
+        && data.createdAt == request.time
+        && data.updatedAt == request.time;
+    }
+
+    function isValidProgressLinkCreate(data, linkId) {
+      return data.keys().hasAll([
+          'id', 'studentUid', 'workspaceId', 'workspaceName', 'studentName', 'grade',
+          'viewerUid', 'viewerName', 'viewerEmail', 'role', 'allowedSubjectIds',
+          'inviteCode', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'studentUid', 'workspaceId', 'workspaceName', 'studentName', 'grade',
+          'viewerUid', 'viewerName', 'viewerEmail', 'role', 'allowedSubjectIds',
+          'inviteCode', 'status', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(linkId)
+        && data.id == linkId
+        && isValidId(data.studentUid)
+        && isValidId(data.workspaceId)
+        && linkId == data.workspaceId + '_' + request.auth.uid
+        && data.viewerUid == request.auth.uid
+        && data.studentUid != request.auth.uid
+        && data.workspaceName is string && data.workspaceName.size() <= 100
+        && data.studentName is string && data.studentName.size() <= 100
+        && data.grade is string && data.grade.size() <= 60
+        && data.viewerName is string && data.viewerName.size() <= 100
+        && data.viewerEmail is string && data.viewerEmail.size() <= 254
+        && isValidViewerRole(data.role)
+        && data.allowedSubjectIds is list
+        && ((data.role == 'parent' && data.allowedSubjectIds.size() == 0)
+          || (data.role == 'teacher' && data.allowedSubjectIds.size() >= 1 && data.allowedSubjectIds.size() <= 30))
+        && isValidInviteCode(data.inviteCode)
+        && data.status == 'pending'
+        && data.createdAt == request.time
+        && data.updatedAt == request.time;
+    }
+
+    function isValidAnalyticsWorkspaceSnapshot(data, wsId) {
+      return data.keys().hasAll(['ownerId', 'workspaceId', 'name', 'studentName', 'grade', 'contentHash', 'updatedAt'])
+        && data.keys().hasOnly([
+          'ownerId', 'workspaceId', 'name', 'studentName', 'grade',
+          'academicYear', 'board', 'examName', 'examDate', 'contentHash', 'updatedAt'
+        ])
+        && data.ownerId == request.auth.uid
+        && data.workspaceId == wsId
+        && data.name is string && data.name.size() <= 100
+        && data.studentName is string && data.studentName.size() <= 100
+        && data.grade is string && data.grade.size() <= 60
+        && (!('academicYear' in data) || (data.academicYear is string && data.academicYear.size() <= 40))
+        && (!('board' in data) || (data.board is string && data.board.size() <= 100))
+        && (!('examName' in data) || (data.examName is string && data.examName.size() <= 100))
+        && (!('examDate' in data) || (data.examDate is string && data.examDate.size() <= 20))
+        && data.contentHash is string && data.contentHash.size() <= 32
+        && data.updatedAt == request.time;
+    }
+
+    function isValidAnalyticsSubjectSnapshot(data, wsId, subId) {
+      return data.keys().hasAll([
+          'ownerId', 'workspaceId', 'subjectId', 'isUnassigned', 'subject',
+          'chapters', 'studySessions', 'scheduleEvents', 'contentHash', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'workspaceId', 'subjectId', 'isUnassigned', 'subject',
+          'chapters', 'studySessions', 'scheduleEvents', 'contentHash', 'updatedAt'
+        ])
+        && data.ownerId == request.auth.uid
+        && data.workspaceId == wsId
+        && data.subjectId == subId
+        && data.isUnassigned is bool
+        && ((data.isUnassigned == true && data.subject == null)
+          || (data.isUnassigned == false && data.subject is map))
+        && data.chapters is list && data.chapters.size() <= 150
+        && data.studySessions is list && data.studySessions.size() <= 300
+        && data.scheduleEvents is list && data.scheduleEvents.size() <= 100
+        && data.contentHash is string && data.contentHash.size() <= 32
         && data.updatedAt == request.time;
     }
 
@@ -842,10 +999,13 @@ service cloud.firestore {
         && incoming().ownerId == existing().ownerId
         && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['activeWorkspaceId', 'theme', 'sidebarCollapsed', 'updatedAt'])
+        && incoming().diff(existing()).affectedKeys().hasOnly(['activeWorkspaceId', 'theme', 'sidebarCollapsed', 'accountRole', 'updatedAt'])
         && (!('activeWorkspaceId' in incoming().diff(existing()).affectedKeys()) || isOptionalId(incoming().activeWorkspaceId))
         && (!('theme' in incoming().diff(existing()).affectedKeys()) || isValidTheme(incoming().theme))
-        && (!('sidebarCollapsed' in incoming().diff(existing()).affectedKeys()) || incoming().sidebarCollapsed is bool);
+        && (!('sidebarCollapsed' in incoming().diff(existing()).affectedKeys()) || incoming().sidebarCollapsed is bool)
+        && (!('accountRole' in incoming().diff(existing()).affectedKeys())
+          || (isValidAccountRole(incoming().accountRole)
+            && (!('accountRole' in existing()) || existing().accountRole != 'viewer' || incoming().accountRole == 'viewer')));
       allow delete: if isVerified() && isValidId(userId) && request.auth.uid == userId;
     }
 
@@ -1221,6 +1381,155 @@ service cloud.firestore {
       allow create: if isVerified() && isValidId(eventId) && isValidActivityEvent(incoming());
       allow update: if false;
       allow delete: if isVerified() && isValidId(eventId) && existing().ownerId == request.auth.uid;
+    }
+
+    // -------------------------------------------------------------------------
+    // Parent & Teacher Progress Sharing (invites, links, scoped snapshots)
+    // -------------------------------------------------------------------------
+
+    match /progressInvites/{inviteCode} {
+      allow get: if isValidInviteCode(inviteCode)
+        && isSignedIn()
+        && resource != null
+        && (existing().studentUid == request.auth.uid
+          || existing().usedByUid == request.auth.uid
+          || (isVerified() && existing().status == 'active'));
+      allow list: if isSignedIn() && existing().studentUid == request.auth.uid;
+      allow create: if isVerified() && isValidProgressInvite(incoming(), inviteCode);
+      allow update: if isVerified()
+        && isValidInviteCode(inviteCode)
+        && incoming().updatedAt == request.time
+        && (
+          // Student revokes an active invite
+          (existing().studentUid == request.auth.uid
+            && existing().status == 'active'
+            && incoming().status == 'revoked'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+          // Viewer atomically redeems a single-use unexpired invite while creating/updating their pending link
+          || (existing().studentUid != request.auth.uid
+            && existing().status == 'active'
+            && existing().usedByUid == ''
+            && request.time < existing().expiresAt
+            && incoming().status == 'used'
+            && incoming().usedByUid == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'usedByUid', 'updatedAt'])
+            && existsAfter(/databases/$(database)/documents/progressLinks/$(existing().workspaceId + '_' + request.auth.uid))
+            && getAfter(/databases/$(database)/documents/progressLinks/$(existing().workspaceId + '_' + request.auth.uid)).data.inviteCode == inviteCode
+            && getAfter(/databases/$(database)/documents/progressLinks/$(existing().workspaceId + '_' + request.auth.uid)).data.status == 'pending'
+            && getAfter(/databases/$(database)/documents/progressLinks/$(existing().workspaceId + '_' + request.auth.uid)).data.viewerUid == request.auth.uid)
+        );
+      allow delete: if isVerified() && isValidInviteCode(inviteCode) && existing().studentUid == request.auth.uid;
+    }
+
+    match /progressLinks/{linkId} {
+      allow get: if isValidId(linkId)
+        && isSignedIn()
+        && ((resource != null && (existing().studentUid == request.auth.uid || existing().viewerUid == request.auth.uid))
+          || (resource == null && linkId.matches('^.*_' + request.auth.uid + '$')));
+      allow list: if isSignedIn()
+        && (existing().studentUid == request.auth.uid || existing().viewerUid == request.auth.uid);
+      allow create: if isVerified()
+        && isValidProgressLinkCreate(incoming(), linkId)
+        && isRedeemedInviteValidForLink(incoming().inviteCode, incoming());
+      allow update: if isVerified()
+        && isValidId(linkId)
+        && incoming().id == existing().id
+        && incoming().studentUid == existing().studentUid
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().viewerUid == existing().viewerUid
+        && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
+        && incoming().updatedAt == request.time
+        && (
+          // 1. Student approves a pending viewer request
+          (existing().studentUid == request.auth.uid
+            && existing().status == 'pending'
+            && incoming().status == 'approved'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+          // 2. Student declines a pending viewer request
+          || (existing().studentUid == request.auth.uid
+            && existing().status == 'pending'
+            && incoming().status == 'declined'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+          // 3. Student removes an approved viewer (immediate access revocation)
+          || (existing().studentUid == request.auth.uid
+            && existing().status == 'approved'
+            && incoming().status == 'removed'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+          // 4. Student edits shared subjects for an approved teacher
+          || (existing().studentUid == request.auth.uid
+            && existing().role == 'teacher'
+            && existing().status == 'approved'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['allowedSubjectIds', 'updatedAt'])
+            && incoming().allowedSubjectIds is list
+            && incoming().allowedSubjectIds.size() >= 1
+            && incoming().allowedSubjectIds.size() <= 30)
+          // 5. Viewer cancels a pending request or removes their own link
+          || (existing().viewerUid == request.auth.uid
+            && existing().status in ['pending', 'approved']
+            && incoming().status == 'removed'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+          // 6. Viewer re-requests after decline/removal using a fresh valid invite
+          || (existing().viewerUid == request.auth.uid
+            && existing().status in ['declined', 'removed']
+            && incoming().status == 'pending'
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'viewerName', 'viewerEmail', 'role', 'allowedSubjectIds', 'inviteCode', 'status', 'updatedAt'
+            ])
+            && incoming().viewerName is string && incoming().viewerName.size() <= 100
+            && incoming().viewerEmail is string && incoming().viewerEmail.size() <= 254
+            && isValidViewerRole(incoming().role)
+            && incoming().allowedSubjectIds is list
+            && ((incoming().role == 'parent' && incoming().allowedSubjectIds.size() == 0)
+              || (incoming().role == 'teacher' && incoming().allowedSubjectIds.size() >= 1 && incoming().allowedSubjectIds.size() <= 30))
+            && isRedeemedInviteValidForLink(incoming().inviteCode, incoming()))
+        );
+      allow delete: if isVerified() && isValidId(linkId) && existing().studentUid == request.auth.uid;
+    }
+
+    match /analyticsSnapshots/{workspaceId} {
+      allow get: if isValidId(workspaceId)
+        && isSignedIn()
+        && resource != null
+        && (existing().ownerId == request.auth.uid || isApprovedViewer(workspaceId));
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isVerified()
+        && isValidId(workspaceId)
+        && isOwnedWorkspace(workspaceId)
+        && isValidAnalyticsWorkspaceSnapshot(incoming(), workspaceId);
+      allow update: if isVerified()
+        && isValidId(workspaceId)
+        && existing().ownerId == request.auth.uid
+        && isValidAnalyticsWorkspaceSnapshot(incoming(), workspaceId);
+      allow delete: if isVerified() && isValidId(workspaceId) && existing().ownerId == request.auth.uid;
+
+      match /subjects/{subjectId} {
+        allow get: if isValidId(workspaceId)
+          && isValidId(subjectId)
+          && isSignedIn()
+          && resource != null
+          && (existing().ownerId == request.auth.uid
+            || isApprovedParent(workspaceId)
+            || (isApprovedTeacher(workspaceId) && subjectId in getViewerLink(workspaceId).allowedSubjectIds));
+        allow list: if isValidId(workspaceId)
+          && isSignedIn()
+          && (existing().ownerId == request.auth.uid
+            || isApprovedParent(workspaceId)
+            || (isApprovedTeacher(workspaceId) && existing().subjectId in getViewerLink(workspaceId).allowedSubjectIds));
+        allow create: if isVerified()
+          && isValidId(workspaceId)
+          && isValidId(subjectId)
+          && isOwnedWorkspace(workspaceId)
+          && isValidAnalyticsSubjectSnapshot(incoming(), workspaceId, subjectId);
+        allow update: if isVerified()
+          && isValidId(workspaceId)
+          && isValidId(subjectId)
+          && existing().ownerId == request.auth.uid
+          && isValidAnalyticsSubjectSnapshot(incoming(), workspaceId, subjectId);
+        allow delete: if isVerified()
+          && isValidId(workspaceId)
+          && isValidId(subjectId)
+          && existing().ownerId == request.auth.uid;
+      }
     }
   }
 }

@@ -40,7 +40,7 @@ export type SubjectWorkspaceTab =
 
 export type SyllabusSortKey = 'order' | 'title' | 'progress' | 'priority' | 'targetDate' | 'recent';
 export type ConfidenceFilterKey = 'all' | 'low' | 'unrated' | 'strong';
-export type AppPageId = NavSectionId | 'progress' | 'activity' | 'subjectWorkspace';
+export type AppPageId = NavSectionId | 'progress' | 'activity' | 'subjectWorkspace' | 'account' | 'join';
 
 export interface RouteQuery {
   subject?: string;
@@ -69,6 +69,7 @@ export interface RouteQuery {
   eventId?: string;
   sessionId?: string;
   revisionId?: string;
+  code?: string;
 }
 
 export interface AppRoute {
@@ -173,6 +174,10 @@ export function parseHashRoute(hash: string): AppRoute {
     page = 'notesStudio';
   } else if (pathLower === 'activity') {
     page = 'activity';
+  } else if (pathLower === 'account') {
+    page = 'account';
+  } else if (pathLower === 'join' || pathLower === 'invite') {
+    page = 'join';
   } else if (pathLower === 'review') {
     page = 'syllabus';
     if (!params.has('review') && !params.has('status')) {
@@ -291,6 +296,9 @@ export function parseHashRoute(hash: string): AppRoute {
   const revisionId = params.get('revisionId');
   if (revisionId) query.revisionId = revisionId;
 
+  const code = params.get('code') || params.get('invite');
+  if (code) query.code = code;
+
   return { page, query };
 }
 
@@ -341,6 +349,7 @@ export function buildHashUrl(page: AppPageId, query: RouteQuery = {}): string {
   if (query.eventId) params.set('eventId', query.eventId);
   if (query.sessionId) params.set('sessionId', query.sessionId);
   if (query.revisionId) params.set('revisionId', query.revisionId);
+  if (query.code && query.code.trim()) params.set('code', query.code.trim());
 
   const qs = params.toString();
   return `#${path}${qs ? `?${qs}` : ''}`;
@@ -350,6 +359,8 @@ export function getNavSectionForPage(page: AppPageId): NavSectionId {
   if (page === 'progress') return 'syllabus';
   if (page === 'subjectWorkspace') return 'subjects';
   if (page === 'activity') return 'home';
+  if (page === 'account') return 'settings';
+  if (page === 'join') return 'analytics';
   return page;
 }
 

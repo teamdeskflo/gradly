@@ -107,20 +107,23 @@ export async function ensureUserProfile(user: User): Promise<void> {
 
 export async function getOrInitUserSettings(
   uid: string,
-  defaultTheme: ThemePreference = 'light'
+  defaultTheme: ThemePreference = 'light',
+  initialRole: 'student' | 'viewer' = 'student'
 ): Promise<UserSettings> {
   const path = 'userSettings';
   const ref = doc(db, path, uid);
   try {
     const snap = await getDoc(ref);
     if (snap.exists()) {
-      return snap.data() as UserSettings;
+      const existing = snap.data() as UserSettings;
+      return existing;
     }
     const fresh = {
       ownerId: uid,
       activeWorkspaceId: '',
       theme: defaultTheme,
       sidebarCollapsed: false,
+      accountRole: initialRole,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     };
@@ -130,9 +133,22 @@ export async function getOrInitUserSettings(
       activeWorkspaceId: '',
       theme: defaultTheme,
       sidebarCollapsed: false,
+      accountRole: initialRole,
     };
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `${path}/${uid}`);
+  }
+}
+
+export async function markAccountAsViewer(uid: string): Promise<void> {
+  const path = `userSettings/${uid}`;
+  try {
+    await updateDoc(doc(db, 'userSettings', uid), {
+      accountRole: 'viewer',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
 

@@ -30,3 +30,28 @@
 10. **Owner Reassignment**: User A updates `/chapters/c1` changing `ownerId` to `uidB` -> `PERMISSION_DENIED`.
 11. **Unverified Email Write**: Token with `email_verified: false` attempts to create `/workspaces/ws2` -> `PERMISSION_DENIED`.
 12. **PII Directory Listing**: Signed-in User B runs `list /users` -> `PERMISSION_DENIED`.
+
+## 3. Parent & Teacher Progress Sharing Invariants
+1. **Single-Use 48-Hour Invites (`progressInvites/{inviteCode}`)**:
+   - Only verified students owning `workspaceId` can create/revoke/delete invites.
+   - `list` is strictly limited to `studentUid == request.auth.uid`. No viewer can enumerate codes.
+   - Redemption requires `status == 'active'`, `usedByUid == ''`, `request.time < expiresAt`, `request.auth.uid != studentUid`, and atomic `writeBatch` creating/updating `progressLinks/{workspaceId}_{viewerUid}` as `'pending'`.
+2. **Authoritative Access Grant (`progressLinks/{workspaceId}_{viewerUid}`)**:
+   - Viewers can NEVER self-approve (`status == 'approved'`), change `role`, expand `allowedSubjectIds`, or impersonate another student.
+   - Only the student owner can transition `pending -> approved`, `pending -> declined`, `approved -> removed`, or adjust `allowedSubjectIds` for teachers.
+   - Removal takes effect synchronously via `get()` check on every viewer read.
+3. **Strict Viewer Read Isolation (`analyticsSnapshots/{workspaceId}`)**:
+   - Viewers can NEVER read student collections (`workspaces`, `subjects`, `chapters`, `topics`, `resources`, `studioNotes`, `studyTasks`, `dailyReviews`, `scheduleEvents`, `studySessions`, `revisionItems`, `revisionLogs`, `activityEvents`, `assistantThreads`, `assistantMessages`, `users`, `userSettings`).
+   - Approved **parents** can read all subject snapshots for that student's workspace (including `__unassigned__`).
+   - Approved **teachers** can read ONLY subject snapshots where `subjectId in link.allowedSubjectIds`.
+   - `accountRole` on `userSettings/{uid}` cannot be downgraded from `'viewer'` to `'student'`.
+
+### Sharing Red-Team Payloads
+1. **Viewer Self-Approval**: Viewer creates `progressLinks/{wsId}_{viewerUid}` with `status: 'approved'` -> `PERMISSION_DENIED`.
+2. **Invite Reuse / Expiry Bypass**: Viewer redeems an invite with `status: 'used'` or past `expiresAt` -> `PERMISSION_DENIED`.
+3. **Teacher Subject Escalation**: Teacher queries `analyticsSnapshots/{wsId}/subjects` without `subjectId in allowedSubjectIds` or reads an unshared subject ID -> `PERMISSION_DENIED`.
+4. **Role Escalation via Invite Redemption**: Viewer redeems a `teacher` invite while setting `role: 'parent'` on `progressLinks` -> `PERMISSION_DENIED`.
+5. **Post-Removal Access**: Removed viewer (`status: 'removed'`) reads `analyticsSnapshots/{wsId}` or any subject snapshot -> `PERMISSION_DENIED`.
+6. **Student Data Snooping**: Approved parent tries `get /chapters/{id}`, `list /resources`, or `list /studyTasks` for the student -> `PERMISSION_DENIED`.
+7. **Invite Enumeration**: Viewer runs `list /progressInvites` -> `PERMISSION_DENIED`.
+

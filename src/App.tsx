@@ -76,6 +76,7 @@ import {
   ensureUserProfile,
   getOrInitUserSettings,
   importChaptersFromCsv,
+  markAccountAsViewer,
   swapChapterOrders,
   swapSectionOrders,
   swapSubjectOrders,
@@ -97,6 +98,37 @@ import {
   type SubjectInput,
   type WorkspaceSetupInput,
 } from './lib/firestoreService';
+import type {
+  AccountRole,
+  AnalyticsSubjectSnapshot,
+  AnalyticsWorkspaceSnapshot,
+  ProgressInvite,
+  ProgressLink,
+  ViewerRole,
+} from './types/sharing';
+import {
+  approveProgressLink,
+  clearPendingInviteCode,
+  createProgressInvite,
+  declineProgressLink,
+  extractInviteCodeFromLocation,
+  isInviteExpired,
+  mapSnapshotToAnalyticsProps,
+  normalizeInviteCode,
+  readPendingAuthRole,
+  readPendingInviteCode,
+  redeemProgressInvite,
+  removeProgressLink,
+  revokeProgressInvite,
+  savePendingAuthRole,
+  savePendingInviteCode,
+  subscribeStudentInvites,
+  subscribeStudentLinks,
+  subscribeViewerLinks,
+  subscribeViewerSnapshot,
+  syncAnalyticsSnapshot,
+  updateTeacherLinkSubjects,
+} from './lib/sharingService';
 import type {
   DailyEnergyMood,
   DailyReviewDecision,
@@ -235,6 +267,7 @@ import { ResourceFormModal } from './components/ResourceFormModal';
 import { DailyPlannerView } from './components/DailyPlannerView';
 import { RevisionEngineView } from './components/RevisionEngineView';
 import { SettingsView } from './components/SettingsView';
+import { ShareProgressModal } from './components/ShareProgressModal';
 import { StagePlaceholderView } from './components/StagePlaceholderView';
 import { StudySessionBar } from './components/StudySessionBar';
 import { StudySessionsView } from './components/StudySessionsView';
@@ -243,6 +276,9 @@ import { SubjectWorkspaceView } from './components/SubjectWorkspaceView';
 import { SyllabusView } from './components/SyllabusView';
 import { TasksView } from './components/TasksView';
 import { Toast, type ToastMessage } from './components/Toast';
+import { ViewerAccountView } from './components/ViewerAccountView';
+import { ViewerShell } from './components/ViewerShell';
+import { ViewerWaitingView } from './components/ViewerWaitingView';
 import { WorkspaceSetup } from './components/WorkspaceSetup';
 
 function applyThemeClass(pref: ThemePreference) {
@@ -393,6 +429,42 @@ function GradlyApp() {
   const [revisionSettings, setRevisionSettings] = useState<RevisionSettingsRecord | null>(null);
   const [revisionRulesBlocked, setRevisionRulesBlocked] = useState(false);
   const [activities, setActivities] = useState<ActivityEvent[]>([]);
+
+  // Parent & Teacher Progress Sharing state
+  const [authRole, setAuthRole] = useState<'student' | 'viewer'>(() => {
+    const urlCode = extractInviteCodeFromLocation();
+    if (urlCode) return 'viewer';
+    if (readPendingInviteCode()) return 'viewer';
+    return readPendingAuthRole() === 'viewer' ? 'viewer' : 'student';
+  });
+  const [inviteCodeInput, setInviteCodeInput] = useState<string>(() => {
+    return extractInviteCodeFromLocation() || readPendingInviteCode();
+  });
+  const inviteCodeRef = useRef(inviteCodeInput);
+  const authRoleRef = useRef(authRole);
+  useEffect(() => {
+    inviteCodeRef.current = inviteCodeInput;
+  }, [inviteCodeInput]);
+  useEffect(() => {
+    authRoleRef.current = authRole;
+  }, [authRole]);
+
+  const [accountRole, setAccountRole] = useState<AccountRole>('student');
+  const [accountRoleResolved, setAccountRoleResolved] = useState(false);
+  const [shareInvites, setShareInvites] = useState<ProgressInvite[]>([]);
+  const [shareLinks, setShareLinks] = useState<ProgressLink[]>([]);
+  const [shareModalOpen, setShareModalOpen] = useState(false);
+
+  const [viewerLinks, setViewerLinks] = useState<ProgressLink[]>([]);
+  const [viewerLinksLoaded, setViewerLinksLoaded] = useState(false);
+  const [selectedViewerLinkId, setSelectedViewerLinkId] = useState('');
+  const [viewerSnapshot, setViewerSnapshot] = useState<{
+    workspace: AnalyticsWorkspaceSnapshot | null;
+    subjects: AnalyticsSubjectSnapshot[];
+    error: string | null;
+  }>({ workspace: null, subjects: [], error: null });
+  const [viewerInviteError, setViewerInviteError] = useState<string | null>(null);
+  const [redeemingInvite, setRedeemingInvite] = useState(false);
 
   const jobAbortCtrlsRef = useRef<Map<string, AbortController>>(new Map());
   const activeRunIdsRef = useRef<Set<string>>(new Set());
@@ -598,6 +670,36 @@ function GradlyApp() {
     });
   }, []);
 
+  // Capture invite codes from URL hash/query params on mount and hash changes
+  useEffect(() => {
+    const fromUrl = extractInviteCodeFromLocation();
+    if (fromUrl) {
+      savePendingInviteCode(fromUrl);
+      setInviteCodeInput(fromUrl);
+      setAuthRole('viewer');
+    }
+  }, []);
+
+  const handleChangeAuthRole = useCallback((nextRole: 'student' | 'viewer') => {
+    setAuthRole(nextRole);
+    savePendingAuthRole(nextRole);
+    if (nextRole === 'student') {
+      clearPendingInviteCode();
+      setInviteCodeInput('');
+    }
+  }, []);
+
+  const handleChangeInviteCode = useCallback((code: string) => {
+    const clean = normalizeInviteCode(code);
+    setInviteCodeInput(clean);
+    if (clean) {
+      savePendingInviteCode(clean);
+      setAuthRole('viewer');
+    } else {
+      clearPendingInviteCode();
+    }
+  }, []);
+
   const bootstrapVerifiedUser = useCallback(
     async (verifiedUser: User) => {
       setBootstrapping(true);
@@ -609,16 +711,84 @@ function GradlyApp() {
           }
         }
         await ensureUserProfile(verifiedUser);
-        const [settings, userAi] = await Promise.all([
-          getOrInitUserSettings(verifiedUser.uid, theme),
-          getOrInitUserAiSettings(verifiedUser.uid).catch(() => null),
-        ]);
-        setAiSettings(userAi);
+
+        const pendingCode = normalizeInviteCode(
+          inviteCodeRef.current || extractInviteCodeFromLocation() || readPendingInviteCode()
+        );
+        const requestedViewer =
+          authRoleRef.current === 'viewer' ||
+          readPendingAuthRole() === 'viewer' ||
+          Boolean(pendingCode);
+
+        const settings = await getOrInitUserSettings(
+          verifiedUser.uid,
+          theme,
+          requestedViewer ? 'viewer' : 'student'
+        );
+
+        let resolvedRole: AccountRole =
+          settings.accountRole === 'viewer' ? 'viewer' : 'student';
+
+        // If a brand-new account has no student workspace and signed in via viewer flow, lock as viewer.
+        // If an existing student account opens an invite link, keep them as student and warn clearly.
+        if (resolvedRole !== 'viewer' && requestedViewer) {
+          if (!settings.activeWorkspaceId) {
+            await markAccountAsViewer(verifiedUser.uid);
+            resolvedRole = 'viewer';
+          } else if (pendingCode) {
+            clearPendingInviteCode();
+            savePendingAuthRole(null);
+            setInviteCodeInput('');
+            setAuthRole('student');
+            showToast(
+              'error',
+              'You are signed into a student account. Sign out and use a separate parent or teacher account to join with a code.',
+              { durationMs: 7000 }
+            );
+          }
+        }
+
+        setAccountRole(resolvedRole);
+        setAccountRoleResolved(true);
         setUserDisplayName(verifiedUser.displayName ?? '');
         if (settings.theme) setTheme(settings.theme);
         if (typeof settings.sidebarCollapsed === 'boolean') {
           setSidebarCollapsed(settings.sidebarCollapsed);
         }
+
+        if (resolvedRole === 'viewer') {
+          setAiSettings(null);
+          setWorkspaceLoaded(true);
+          setViewerInviteError(null);
+          if (pendingCode) {
+            setRedeemingInvite(true);
+            try {
+              const res = await redeemProgressInvite(pendingCode, verifiedUser);
+              clearPendingInviteCode();
+              savePendingAuthRole(null);
+              setInviteCodeInput('');
+              if (res.ok) {
+                if (res.linkId) setSelectedViewerLinkId(res.linkId);
+                if (res.state === 'pending') {
+                  showToast('success', 'Request sent — waiting for student approval.');
+                } else if (res.state === 'already_pending') {
+                  showToast('success', 'Your request is still waiting for approval.');
+                }
+              } else {
+                setViewerInviteError(res.error || 'Could not redeem invite code.');
+              }
+            } finally {
+              setRedeemingInvite(false);
+            }
+          } else {
+            savePendingAuthRole(null);
+          }
+          return;
+        }
+
+        // Student bootstrap
+        const userAi = await getOrInitUserAiSettings(verifiedUser.uid).catch(() => null);
+        setAiSettings(userAi);
         if (settings.activeWorkspaceId) {
           setActiveWorkspaceId(settings.activeWorkspaceId);
         } else {
@@ -680,6 +850,16 @@ function GradlyApp() {
         setRevisionSettings(null);
         setRevisionRulesBlocked(false);
         setActivities([]);
+        setAccountRole('student');
+        setAccountRoleResolved(false);
+        setShareInvites([]);
+        setShareLinks([]);
+        setShareModalOpen(false);
+        setViewerLinks([]);
+        setViewerLinksLoaded(false);
+        setSelectedViewerLinkId('');
+        setViewerSnapshot({ workspace: null, subjects: [], error: null });
+        setViewerInviteError(null);
         setOpenChapterId(null);
         setOpenResourceId(null);
         setActivePanel(null);
@@ -693,11 +873,11 @@ function GradlyApp() {
     return unsub;
   }, [bootstrapVerifiedUser]);
 
-  // Subscribe to active workspaces owned by verified user
+  // Subscribe to active workspaces owned by verified STUDENT user only
   const isVerifiedUser = Boolean(user && user.emailVerified);
   const uid = isVerifiedUser && user ? user.uid : '';
   useEffect(() => {
-    if (!authReady || !uid) return;
+    if (!authReady || !uid || !accountRoleResolved || accountRole === 'viewer') return;
     const q = query(
       collection(db, 'workspaces'),
       where('ownerId', '==', uid),
@@ -725,13 +905,13 @@ function GradlyApp() {
       }
     );
     return unsub;
-  }, [authReady, uid, activeWorkspaceId, reportListenerError]);
+  }, [authReady, uid, accountRoleResolved, accountRole, activeWorkspaceId, reportListenerError]);
 
-  const wsId = workspace?.id ?? '';
+  const wsId = !accountRoleResolved || accountRole === 'viewer' ? '' : (workspace?.id ?? '');
 
-  // Subscribe to workspace-scoped collections
+  // Subscribe to workspace-scoped collections (student accounts only)
   useEffect(() => {
-    if (!authReady || !uid || !wsId) {
+    if (!authReady || !uid || !wsId || !accountRoleResolved || accountRole === 'viewer') {
       setSubjects([]);
       setSections([]);
       setChapters([]);
@@ -1923,11 +2103,276 @@ function GradlyApp() {
   const handleSignOut = async () => {
     setAuthError(null);
     setPendingGoogleCred(null);
+    clearPendingInviteCode();
+    savePendingAuthRole(null);
+    setAuthRole('student');
+    setInviteCodeInput('');
     writeSessionHint(false);
     historyStackRef.current = [];
     applyRoute({ page: 'home', query: {} }, false);
     await signOut(auth);
   };
+
+  // Student sharing subscriptions (invites & viewer links)
+  useEffect(() => {
+    if (!authReady || !uid || !accountRoleResolved || accountRole !== 'student') {
+      setShareInvites([]);
+      setShareLinks([]);
+      return;
+    }
+    const unsubInv = subscribeStudentInvites(uid, setShareInvites);
+    const unsubLinks = subscribeStudentLinks(uid, setShareLinks);
+    return () => {
+      unsubInv();
+      unsubLinks();
+    };
+  }, [authReady, uid, accountRoleResolved, accountRole]);
+
+  // Keep analytics snapshots in sync when student has active invites or approved viewers
+  const hasSharingActive = useMemo(() => {
+    const hasApproved = shareLinks.some((l) => l.status === 'approved');
+    const hasActiveInvite = shareInvites.some((i) => i.status === 'active' && !isInviteExpired(i));
+    return hasApproved || hasActiveInvite;
+  }, [shareLinks, shareInvites]);
+
+  useEffect(() => {
+    if (!uid || !workspace || accountRole !== 'student' || !hasSharingActive) return;
+    const timer = window.setTimeout(() => {
+      void syncAnalyticsSnapshot({
+        ownerUid: uid,
+        workspace,
+        subjects,
+        chapters,
+        studySessions,
+        scheduleEvents,
+      });
+    }, 2000);
+    return () => window.clearTimeout(timer);
+  }, [uid, workspace, accountRole, hasSharingActive, subjects, chapters, studySessions, scheduleEvents]);
+
+  // Viewer links subscription (only runs for viewer accounts)
+  useEffect(() => {
+    if (!authReady || !uid || accountRole !== 'viewer') {
+      setViewerLinks([]);
+      setViewerLinksLoaded(false);
+      return;
+    }
+    const unsub = subscribeViewerLinks(
+      uid,
+      (links) => {
+        setViewerLinks(links);
+        setViewerLinksLoaded(true);
+      },
+      () => {
+        setViewerLinksLoaded(true);
+      }
+    );
+    return unsub;
+  }, [authReady, uid, accountRole]);
+
+  // Handle invite code opened via #/join?code=... while signed in as a viewer
+  useEffect(() => {
+    if (!isVerifiedUser || !user || accountRole !== 'viewer') return;
+    if (route.page === 'join' && route.query.code) {
+      const code = normalizeInviteCode(route.query.code);
+      if (code) {
+        setRedeemingInvite(true);
+        setViewerInviteError(null);
+        void redeemProgressInvite(code, user)
+          .then((res) => {
+            clearPendingInviteCode();
+            if (res.ok) {
+              if (res.linkId) setSelectedViewerLinkId(res.linkId);
+              showToast('success', 'Request sent — waiting for student approval.');
+            } else {
+              setViewerInviteError(res.error || 'Could not redeem invite code.');
+            }
+          })
+          .finally(() => {
+            setRedeemingInvite(false);
+            applyRoute({ page: 'analytics', query: {} }, false);
+          });
+      } else {
+        applyRoute({ page: 'analytics', query: {} }, false);
+      }
+    }
+  }, [isVerifiedUser, user, accountRole, route, applyRoute, showToast]);
+
+  // Enforce strict two-page routing for viewers (redirect everything else to Analytics)
+  useEffect(() => {
+    if (!isVerifiedUser || !accountRoleResolved || bootstrapping) return;
+    if (accountRole === 'viewer') {
+      if (route.page !== 'analytics' && route.page !== 'account' && route.page !== 'join') {
+        applyRoute({ page: 'analytics', query: {} }, false);
+      }
+      return;
+    }
+    if (route.page === 'account') {
+      applyRoute({ page: 'settings', query: {} }, false);
+    } else if (route.page === 'join') {
+      clearPendingInviteCode();
+      showToast(
+        'error',
+        'You are signed into a student account. Sign out and use a separate parent or teacher account to join with a code.',
+        { durationMs: 7000 }
+      );
+      applyRoute({ page: 'analytics', query: {} }, false);
+    }
+  }, [isVerifiedUser, accountRole, accountRoleResolved, bootstrapping, route.page, applyRoute, showToast]);
+
+  const approvedViewerLinks = useMemo(
+    () => viewerLinks.filter((l) => l.status === 'approved'),
+    [viewerLinks]
+  );
+
+  const pendingViewerLinks = useMemo(
+    () => viewerLinks.filter((l) => l.status === 'pending'),
+    [viewerLinks]
+  );
+
+  const activeViewerLink = useMemo(() => {
+    if (approvedViewerLinks.length === 0) return null;
+    return (
+      approvedViewerLinks.find((l) => l.id === selectedViewerLinkId) ?? approvedViewerLinks[0]
+    );
+  }, [approvedViewerLinks, selectedViewerLinkId]);
+
+  useEffect(() => {
+    if (activeViewerLink && activeViewerLink.id !== selectedViewerLinkId) {
+      setSelectedViewerLinkId(activeViewerLink.id);
+    }
+  }, [activeViewerLink, selectedViewerLinkId]);
+
+  // Subscribe to compact read-only analytics snapshot for selected approved student
+  useEffect(() => {
+    if (!authReady || !uid || accountRole !== 'viewer' || !activeViewerLink) {
+      setViewerSnapshot({ workspace: null, subjects: [], error: null });
+      return;
+    }
+    return subscribeViewerSnapshot(activeViewerLink, setViewerSnapshot);
+  }, [
+    authReady,
+    uid,
+    accountRole,
+    activeViewerLink?.id,
+    activeViewerLink?.role,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    activeViewerLink?.allowedSubjectIds?.join(','),
+  ]);
+
+  const viewerMappedAnalytics = useMemo(() => {
+    if (!activeViewerLink) return null;
+    return mapSnapshotToAnalyticsProps(
+      activeViewerLink,
+      viewerSnapshot.workspace,
+      viewerSnapshot.subjects
+    );
+  }, [activeViewerLink, viewerSnapshot]);
+
+  // Student sharing handlers
+  const handleCreateShareInvite = async (
+    role: ViewerRole,
+    allowedSubjectIds: string[]
+  ): Promise<ProgressInvite | null> => {
+    if (!user || !workspace) return null;
+    try {
+      await syncAnalyticsSnapshot({
+        ownerUid: user.uid,
+        workspace,
+        subjects,
+        chapters,
+        studySessions,
+        scheduleEvents,
+        force: true,
+      });
+      const created = await createProgressInvite({
+        studentUid: user.uid,
+        workspace,
+        studentDisplayName: userDisplayName || user.displayName || workspace.studentName || 'Student',
+        role,
+        allowedSubjectIds,
+      });
+      showToast('success', 'Single-use invite created (expires in 48 hours).');
+      return created;
+    } catch (err) {
+      showToast('error', getUserFriendlyErrorMessage(err, 'Could not create invite code.'));
+      return null;
+    }
+  };
+
+  const handleRevokeShareInvite = async (code: string) => {
+    await runMutation(() => revokeProgressInvite(code), 'Invite revoked');
+  };
+
+  const handleApproveShareLink = async (linkId: string) => {
+    if (!user || !workspace) return;
+    await runMutation(async () => {
+      await syncAnalyticsSnapshot({
+        ownerUid: user.uid,
+        workspace,
+        subjects,
+        chapters,
+        studySessions,
+        scheduleEvents,
+        force: true,
+      });
+      await approveProgressLink(linkId);
+    }, 'Viewer approved');
+  };
+
+  const handleDeclineShareLink = async (linkId: string) => {
+    await runMutation(() => declineProgressLink(linkId), 'Request declined');
+  };
+
+  const handleRemoveShareLink = async (linkId: string) => {
+    await runMutation(() => removeProgressLink(linkId), 'Viewer removed');
+  };
+
+  const handleUpdateTeacherShareSubjects = async (linkId: string, allowedSubjectIds: string[]) => {
+    await runMutation(
+      () => updateTeacherLinkSubjects(linkId, allowedSubjectIds),
+      'Shared subjects updated'
+    );
+  };
+
+  const handleViewerRedeemCode = async (rawCode: string): Promise<boolean> => {
+    if (!user) return false;
+    setRedeemingInvite(true);
+    setViewerInviteError(null);
+    try {
+      const res = await redeemProgressInvite(rawCode, user);
+      if (res.ok) {
+        if (res.linkId) setSelectedViewerLinkId(res.linkId);
+        showToast(
+          'success',
+          res.state === 'already_approved'
+            ? 'You are already connected to this student.'
+            : 'Request sent — waiting for approval.'
+        );
+        return true;
+      }
+      setViewerInviteError(res.error || 'Could not redeem invite code.');
+      return false;
+    } finally {
+      setRedeemingInvite(false);
+    }
+  };
+
+  const handleViewerRemoveLink = async (linkId: string) => {
+    await runMutation(() => removeProgressLink(linkId), 'Link removed');
+  };
+
+  const pendingShareRequestsCount = useMemo(
+    () => shareLinks.filter((l) => l.status === 'pending').length,
+    [shareLinks]
+  );
+
+  const notifyForSharePanel = useCallback(
+    (message: string, variant?: 'success' | 'error' | 'info') => {
+      showToast(variant === 'error' ? 'error' : 'success', message);
+    },
+    [showToast]
+  );
 
   const handleCompleteSetup = async (input: WorkspaceSetupInput) => {
     if (!user) return;
@@ -2194,7 +2639,9 @@ function GradlyApp() {
   const hasSessionHint = readSessionHint();
   const appIsReady =
     Boolean(firebaseConfigError) ||
-    (authReady && (!isVerifiedUser || (!bootstrapping && workspaceLoaded)));
+    (authReady &&
+      (!isVerifiedUser ||
+        (!bootstrapping && (accountRole === 'viewer' ? viewerLinksLoaded : workspaceLoaded))));
   useEffect(() => {
     if (firebaseConfigError) {
       window.__gradlyCancelLoader?.();
@@ -2254,6 +2701,10 @@ function GradlyApp() {
       <AuthGate
         pendingVerificationUser={user && !user.emailVerified ? user : null}
         pendingLinkEmail={pendingGoogleCred?.email ?? null}
+        authRole={authRole}
+        onChangeAuthRole={handleChangeAuthRole}
+        inviteCode={inviteCodeInput}
+        onChangeInviteCode={handleChangeInviteCode}
         onSignInGoogle={handleSignInGoogle}
         onSignInEmail={handleSignInEmail}
         onSignUpEmail={handleSignUpEmail}
@@ -2270,7 +2721,88 @@ function GradlyApp() {
     );
   }
 
-  // First-launch setup wizard
+  // Strict Parent / Teacher Viewer App (ONLY Analytics and Account — no student nav, onboarding, search, or quick-create)
+  if (accountRole === 'viewer') {
+    const viewerPage = route.page === 'account' ? 'account' : 'analytics';
+    return (
+      <>
+        <ViewerShell
+          activePage={viewerPage}
+          onNavigate={(page) => navigateRoute(page)}
+          userEmail={user.email ?? ''}
+          userName={userDisplayName || user.displayName || 'Viewer'}
+        >
+          {viewerPage === 'account' ? (
+            <ViewerAccountView
+              userName={userDisplayName || user.displayName || 'Viewer'}
+              userEmail={user.email ?? ''}
+              links={viewerLinks}
+              theme={theme}
+              onChangeTheme={(next) => void handleChangeTheme(next)}
+              onRedeemCode={handleViewerRedeemCode}
+              redeemingInvite={redeemingInvite}
+              inviteError={viewerInviteError}
+              onSelectStudent={(linkId) => {
+                setSelectedViewerLinkId(linkId);
+                navigateRoute('analytics');
+              }}
+              onRemoveLink={handleViewerRemoveLink}
+              onSignOut={() => void handleSignOut()}
+            />
+          ) : activeViewerLink && viewerMappedAnalytics && !viewerSnapshot.error ? (
+            <ParentTeacherAnalyticsView
+              workspace={viewerMappedAnalytics.workspace}
+              subjects={viewerMappedAnalytics.subjects}
+              chapters={viewerMappedAnalytics.chapters}
+              studySessions={viewerMappedAnalytics.studySessions}
+              scheduleEvents={viewerMappedAnalytics.scheduleEvents}
+              tasks={[]}
+              activities={[]}
+              onNavigateRoute={() => undefined}
+              isViewer
+              viewerRole={activeViewerLink.role}
+              viewerStudents={approvedViewerLinks}
+              selectedLinkId={activeViewerLink.id}
+              onSelectViewerStudent={setSelectedViewerLinkId}
+            />
+          ) : viewerSnapshot.error && activeViewerLink ? (
+            <div className="mx-auto max-w-lg rounded-2xl border border-[#DDD4C3] bg-[#FCF9F4] p-6 text-center dark:border-[#2F2C27] dark:bg-[#191815]">
+              <h2 className="font-[Outfit,sans-serif] text-lg font-bold text-[#292723] dark:text-[#F5F0E6]">
+                Access unavailable
+              </h2>
+              <p className="mt-2 text-sm text-[#6E675C] dark:text-[#A39B8F]">
+                {viewerSnapshot.error}
+              </p>
+              <button
+                type="button"
+                onClick={() => navigateRoute('account')}
+                className="mt-4 rounded-lg bg-[#292723] px-4 py-2 text-xs font-semibold text-[#FCF9F4] dark:bg-[#F5F0E6] dark:text-[#10100E]"
+              >
+                Open Account
+              </button>
+            </div>
+          ) : (
+            <ViewerWaitingView
+              pendingLinks={pendingViewerLinks}
+              recentInactiveLinks={viewerLinks.filter(
+                (l) => l.status === 'declined' || l.status === 'removed'
+              )}
+              initialInviteCode={inviteCodeInput}
+              redeemingInvite={redeemingInvite}
+              inviteError={viewerInviteError}
+              onRedeemCode={handleViewerRedeemCode}
+              onCancelPending={handleViewerRemoveLink}
+              onOpenAccount={() => navigateRoute('account')}
+              onSignOut={() => void handleSignOut()}
+            />
+          )}
+        </ViewerShell>
+        <Toast toast={toast} onDismiss={() => setToast(null)} />
+      </>
+    );
+  }
+
+  // First-launch setup wizard (students only)
   if (!workspace) {
     return (
       <>
@@ -2786,7 +3318,7 @@ function GradlyApp() {
       : route.page === 'sessions'
       ? 'Study Sessions'
       : route.page === 'analytics'
-      ? 'Parent & Teacher Analytics'
+      ? 'Analytics'
       : route.page === 'mistakes'
       ? 'Mistake Notebook'
       : undefined;
@@ -3247,6 +3779,16 @@ function GradlyApp() {
               await runMutation(() => updateUserAiSettings(user.uid, updates), 'AI settings updated');
               setAiSettings((prev) => (prev ? { ...prev, ...updates } : prev));
             }}
+            shareInvites={shareInvites}
+            shareLinks={shareLinks}
+            onCreateShareInvite={handleCreateShareInvite}
+            onRevokeShareInvite={handleRevokeShareInvite}
+            onApproveShareLink={handleApproveShareLink}
+            onDeclineShareLink={handleDeclineShareLink}
+            onRemoveShareLink={handleRemoveShareLink}
+            onUpdateTeacherShareSubjects={handleUpdateTeacherShareSubjects}
+            onOpenShareModal={() => setShareModalOpen(true)}
+            onNotify={notifyForSharePanel}
           />
         )}
 
@@ -3466,6 +4008,8 @@ function GradlyApp() {
             onNavigateRoute={navigateRoute}
             onOpenChapter={handleOpenChapter}
             onBack={handleBack}
+            onOpenShareModal={() => setShareModalOpen(true)}
+            pendingRequestsCount={pendingShareRequestsCount}
           />
         )}
 
@@ -3485,7 +4029,9 @@ function GradlyApp() {
           route.page !== 'subjects' &&
           route.page !== 'subjectWorkspace' &&
           route.page !== 'syllabus' &&
-          route.page !== 'settings' && (
+          route.page !== 'settings' &&
+          route.page !== 'account' &&
+          route.page !== 'join' && (
             <StagePlaceholderView
               sectionId={route.page}
               subjects={subjects}
@@ -3781,6 +4327,21 @@ function GradlyApp() {
           />
         </div>
       )}
+
+      <ShareProgressModal
+        open={shareModalOpen}
+        onClose={() => setShareModalOpen(false)}
+        subjects={subjects}
+        invites={shareInvites}
+        links={shareLinks}
+        onCreateInvite={handleCreateShareInvite}
+        onRevokeInvite={handleRevokeShareInvite}
+        onApproveLink={handleApproveShareLink}
+        onDeclineLink={handleDeclineShareLink}
+        onRemoveLink={handleRemoveShareLink}
+        onUpdateTeacherSubjects={handleUpdateTeacherShareSubjects}
+        onNotify={notifyForSharePanel}
+      />
 
       <Toast toast={toast} onDismiss={() => setToast(null)} />
     </>
