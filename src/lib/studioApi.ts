@@ -47,26 +47,74 @@ async function getAuthHeaders(extra?: Record<string, string>): Promise<Record<st
 async function parseErrorResponse(res: Response, fallback: string): Promise<StudioAiApiError> {
   const retryHeader = res.headers.get('Retry-After');
   const headerRetrySec = retryHeader && /^\d+$/.test(retryHeader) ? Number(retryHeader) : undefined;
+  const statusLabel = `HTTP ${res.status}${res.statusText ? ` ${res.statusText}` : ''}`;
+
+  let rawText = '';
   try {
-    const data = (await res.json()) as {
-      error?: string;
-      message?: string;
-      code?: string;
-      retryAfterSeconds?: number;
-      resetAt?: string;
-    };
-    return new StudioAiApiError(data.error || data.message || fallback, {
-      status: res.status,
-      code: data.code,
-      retryAfterSeconds: data.retryAfterSeconds ?? headerRetrySec,
-      resetAt: data.resetAt,
-    });
+    rawText = await res.text();
   } catch {
-    return new StudioAiApiError(fallback, {
+    return new StudioAiApiError(`${fallback} (${statusLabel})`, {
       status: res.status,
       retryAfterSeconds: headerRetrySec,
     });
   }
+
+  const trimmed = rawText.trim();
+  if (trimmed) {
+    try {
+      const data = JSON.parse(trimmed) as {
+        error?: string;
+        message?: string;
+        code?: string;
+        retryAfterSeconds?: number;
+        resetAt?: string;
+      };
+      const serverMsg = (data.error || data.message || '').trim();
+      if (serverMsg) {
+        return new StudioAiApiError(serverMsg, {
+          status: res.status,
+          code: data.code,
+          retryAfterSeconds: data.retryAfterSeconds ?? headerRetrySec,
+          resetAt: data.resetAt,
+        });
+      }
+      return new StudioAiApiError(`${fallback} (${statusLabel}: empty JSON error body)`, {
+        status: res.status,
+        code: data.code,
+        retryAfterSeconds: data.retryAfterSeconds ?? headerRetrySec,
+        resetAt: data.resetAt,
+      });
+    } catch {
+      const contentType = res.headers.get('content-type') || '';
+      const isHtml = contentType.includes('text/html') || /<!doctype html|<html/i.test(trimmed);
+      let snippet = trimmed;
+      if (isHtml) {
+        const titleMatch = trimmed.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+        const bodyText = trimmed
+          .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+          .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+          .replace(/<[^>]+>/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim();
+        snippet = titleMatch?.[1]?.trim() || bodyText || 'HTML error page returned';
+        if (/<!doctype html/i.test(trimmed) && !titleMatch && bodyText.length > 0 && /Gradly/i.test(bodyText)) {
+          snippet = 'SPA index.html was returned instead of the API route';
+        }
+      } else {
+        snippet = trimmed.replace(/\s+/g, ' ').trim();
+      }
+      const cleanSnippet = snippet.slice(0, 220);
+      return new StudioAiApiError(`${statusLabel}: ${cleanSnippet}`, {
+        status: res.status,
+        retryAfterSeconds: headerRetrySec,
+      });
+    }
+  }
+
+  return new StudioAiApiError(`${fallback} (${statusLabel}: empty response body)`, {
+    status: res.status,
+    retryAfterSeconds: headerRetrySec,
+  });
 }
 
 export async function fetchAiProviderStatus(): Promise<AiProviderStatusResponse> {

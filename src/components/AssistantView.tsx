@@ -1683,7 +1683,13 @@ export function AssistantView({
           const errorMessage = isAbort
             ? 'Generation stopped before a reply started.'
             : err instanceof StudioAiApiError
-              ? err.message
+              ? (() => {
+                  const statusPrefix = `HTTP ${err.status}`;
+                  const codeTag = err.code ? ` (${err.code})` : '';
+                  return err.message.startsWith(statusPrefix)
+                    ? `${err.message}${codeTag && !err.message.includes(err.code!) ? codeTag : ''}`
+                    : `${statusPrefix}${codeTag}: ${err.message}`;
+                })()
               : err instanceof Error
                 ? err.message
                 : 'Could not reach the AI Assistant.';

@@ -1,5 +1,5 @@
-import './no-listen.ts';
-import { createGradlyServer } from '../server.ts';
+import './no-listen.js';
+import { createGradlyServer } from '../server.js';
 
 const app = createGradlyServer();
 
